@@ -24,15 +24,27 @@ TH32CS_SNAPMODULE32 = 0x00000010
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 RECALL_CTRL_DLL = "event_gallery_ctrl.dll"
 RECALL_CTRL_MAGIC = 0x43474546  # 'FEGC'
+GMAP_NO_ENCOUNT_DLL = "gmap_no_encount.dll"
+GMAP_NO_ENCOUNT_MAGIC = 0x454E4D47  # 'GMNE'
+GMAP_ENEMY_SPAWN_DLL = "gmap_enemy_spawn.dll"
+GMAP_ENEMY_SPAWN_MAGIC = 0x53454D47  # 'GMES'
+EXP_MASTERY_MULT_DLL = "exp_mastery_mult.dll"
+EXP_MASTERY_MULT_MAGIC = 0x544D4D45  # 'EMMT'
+LEVEL_UP_CTRL_DLL = "level_up_reroll.dll"
+LEVEL_UP_CTRL_MAGIC = 0x4352554C  # 'LURC'
 
 # Guest memory offsets (from fefw-recomp / CoreMods)
 MAIN_BASE = 0x7100000000
 OFF_UNIT_MANAGER = 0x220A350
 OFF_ITEM_TABLE = 0x22099F8
+OFF_SHOP_FILE = 0x220A058
+DAGZION_ITEM_SHOP_NAME = "帝都ダグシオン_道具屋"
+DAGZION_WEAPON_SHOP_NAME = "帝都ダグシオン_武器屋"
 OFF_GMAP_DATE_MGR = 0x222E310
 OFF_GMAP_STATE_MGR = 0x22316C8
 OFF_GMAP_PARAM_MGR = 0x220AB10
 OFF_GMAP_PARAM_TABLE = 0x30
+OFF_GMAP_TROOP_MGR = 0x2209728
 OFF_RECALL_CATEGORY_TABLE = 0x22387A0
 RECALL_UNLOCK_VAL = 0x02A2E96E
 RECALL_CATS_SUPPORT = range(1, 2)
@@ -45,6 +57,11 @@ OFF_GMAP_STATE_VAL = 0x120    # uint32_t
 GMAP_MOVE_KEY = "Gmap_基本移動力"
 GMAP_MOVE_DEFAULT = 3
 GMAP_MOVE_CUSTOM = 10
+GMAP_RESONANCE_PARAMS = (
+    ("Gmap_刃鳴り_パワー_消費量", 0, 50),
+    ("Gmap_刃鳴り_敵配置_配置率", 100, 50),
+    ("Gmap_刃鳴り_敵配置_間隔", 1, 3),
+)
 OFF_DIVINE_SAND_PTR = 0xA0
 OFF_DIVINE_SAND_VAL = 0x68    # uint32_t
 DIVINE_SAND_LOCK_VAL = 100
@@ -111,6 +128,10 @@ k32.Module32NextW.argtypes = [wt.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
 k32.OpenProcess.restype = wt.HANDLE
 k32.ReadProcessMemory.argtypes = [wt.HANDLE, wt.LPCVOID, wt.LPVOID, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 k32.WriteProcessMemory.argtypes = [wt.HANDLE, wt.LPVOID, wt.LPCVOID, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+k32.VirtualAllocEx.argtypes = [wt.HANDLE, wt.LPVOID, ctypes.c_size_t, wt.DWORD, wt.DWORD]
+k32.VirtualAllocEx.restype = wt.LPVOID
+k32.VirtualFreeEx.argtypes = [wt.HANDLE, wt.LPVOID, ctypes.c_size_t, wt.DWORD]
+k32.VirtualFreeEx.restype = wt.BOOL
 
 
 def fnv1_hash64(text: str) -> int:
@@ -420,13 +441,25 @@ class ProcessMemory:
     def write_u8(self, addr: int, val: int) -> bool:
         return self.write_bytes(addr, bytes([val & 0xFF]))
 
+    def alloc_mem(self, size: int) -> int:
+        if not self.handle or size <= 0:
+            return 0
+        # MEM_COMMIT | MEM_RESERVE = 0x3000, PAGE_READWRITE = 0x04
+        return int(k32.VirtualAllocEx(self.handle, None, size, 0x3000, 0x04) or 0)
+
+    def free_mem(self, addr: int) -> bool:
+        if not self.handle or not addr:
+            return False
+        # MEM_RELEASE = 0x8000
+        return bool(k32.VirtualFreeEx(self.handle, ctypes.c_void_p(addr), 0, 0x8000))
+
 
 class FEFWTrainerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("FEFW 火焰纹章：万紫千红 金手指 v1.1")
-        self.root.geometry("620x840")
-        self.root.resizable(False, False)
+        self.root.geometry("620x1040")
+        self.root.resizable(False, True)
 
         self.mem = ProcessMemory()
         self.peak_hp = {}
@@ -434,12 +467,23 @@ class FEFWTrainerApp:
         self.gmap_lock_snapshot = None
         self.gmap_move_entry = None
         self.gmap_move_hash = fnv1_hash64(GMAP_MOVE_KEY)
+        self.gmap_resonance_hashes = [(fnv1_hash64(k), custom_v, def_v) for k, custom_v, def_v in GMAP_RESONANCE_PARAMS]
+        self.gmap_resonance_entries = {}
         self.item_kind_cache = {}
         self.name_cache = {}
         self.last_ui_refresh = 0.0
         self.visible_units = []  # [(unit_addr, name, kind)]
         self.recall_ctrl_addr = None
         self.recall_ctrl_pid = None
+        self.gmap_no_encount_ctrl_addr = None
+        self.gmap_no_encount_ctrl_pid = None
+        self.gmap_enemy_spawn_ctrl_addr = None
+        self.gmap_enemy_spawn_ctrl_pid = None
+        self.exp_mastery_ctrl_addr = None
+        self.exp_mastery_ctrl_pid = None
+        self.level_up_ctrl_addr = None
+        self.level_up_ctrl_pid = None
+        self.custom_shops = {}  # shop_name -> {pid, vec_addr, orig_vec, alloc}
         self.recall_flag_overrides = {}  # flag_name -> 0 or 1
         self.part3_events_cache = None
         self.part3_win = None
@@ -455,8 +499,20 @@ class FEFWTrainerApp:
         self.var_inf_medicine = tk.BooleanVar(value=False)
         self.var_freeze_gmap_turn = tk.BooleanVar(value=False)
         self.var_gmap_move_10 = tk.BooleanVar(value=False)
+        self.var_gmap_no_encount = tk.BooleanVar(value=False)
+        self.var_gmap_free_resonance = tk.BooleanVar(value=False)
+        self.var_anna_shop_all = tk.BooleanVar(value=False)
+        self.var_gmap_spawn_mode = tk.StringVar(value="主角附近据点")
+        self.var_gmap_spawn_btype = tk.StringVar(value="棋盘地图战")
+        self.var_gmap_spawn_count = tk.StringVar(value="3")
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
         self.var_recall_gender = tk.IntVar(value=0)
+        self.var_exp_mult = tk.StringVar(value="1")
+        self.var_class_mult = tk.StringVar(value="1")
+        self.var_weapon_mult = tk.StringVar(value="1")
+        self.var_levelup_auto = tk.BooleanVar(value=False)
+        self.var_levelup_min_gains = tk.StringVar(value="4")
+        self.var_levelup_max_attempts = tk.StringVar(value="50")
         self.date_vars = [tk.StringVar() for _ in range(6)]
 
         self._build_ui()
@@ -507,6 +563,94 @@ class FEFWTrainerApp:
             text="锁定天刻之白沙为 100（无限加护）",
             variable=self.var_lock_divine_sand,
         ).grid(row=5, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(
+            grid,
+            text="大地图路过敌兵不遇敌（免战）",
+            variable=self.var_gmap_no_encount,
+            command=self._on_toggle_gmap_no_encount,
+        ).grid(row=6, column=0, sticky="w", pady=2, padx=(0, 20))
+        ttk.Checkbutton(
+            grid,
+            text="大地图刃鸣无消耗 & 100%刷怪",
+            variable=self.var_gmap_free_resonance,
+            command=self._on_toggle_gmap_free_resonance,
+        ).grid(row=6, column=1, sticky="w", pady=2)
+        ttk.Checkbutton(
+            grid,
+            text="全图鉴商店（达古扎道具店卖全道具 / 武器店卖全武器，无限库存）",
+            variable=self.var_anna_shop_all,
+            command=self._on_toggle_anna_shop_all,
+        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
+
+        mult_frame = ttk.LabelFrame(self.root, text="获取倍率调节（Hook 模式，仅对我方有效，1 = 原倍）")
+        mult_frame.pack(fill="x", **pad)
+
+        mframe = ttk.Frame(mult_frame)
+        mframe.pack(fill="x", padx=10, pady=6)
+        for label_text, var in (
+            ("经验值倍率:", self.var_exp_mult),
+            ("兵种熟练度:", self.var_class_mult),
+            ("武器熟练度:", self.var_weapon_mult),
+        ):
+            ttk.Label(mframe, text=label_text).pack(side="left", padx=(0, 4))
+            sp = ttk.Spinbox(
+                mframe,
+                from_=1,
+                to=99,
+                width=4,
+                textvariable=var,
+                justify="center",
+                command=self._on_change_mult,
+            )
+            sp.pack(side="left", padx=(0, 2))
+            sp.bind("<Return>", lambda _e: self._on_change_mult())
+            sp.bind("<FocusOut>", lambda _e: self._on_change_mult())
+            ttk.Label(mframe, text="倍").pack(side="left", padx=(0, 12))
+        ttk.Button(mframe, text="重置 1x", command=self._reset_mults).pack(side="left", padx=(0, 8))
+        self.lbl_mult_ctrl = ttk.Label(mframe, text="Hook 未连接", foreground="#666666")
+        self.lbl_mult_ctrl.pack(side="right")
+
+        levelup_frame = ttk.LabelFrame(self.root, text="升级能力提升（Hook 模式，不达标自动重随并择优）")
+        levelup_frame.pack(fill="x", **pad)
+
+        lu_frame = ttk.Frame(levelup_frame)
+        lu_frame.pack(fill="x", padx=10, pady=6)
+        ttk.Checkbutton(
+            lu_frame,
+            text="启用保底提升",
+            variable=self.var_levelup_auto,
+            command=self._on_change_levelup_ctrl,
+        ).pack(side="left", padx=(0, 12))
+        ttk.Label(lu_frame, text="至少提升能力数:").pack(side="left", padx=(0, 4))
+        sp_min = ttk.Spinbox(
+            lu_frame,
+            from_=1,
+            to=9,
+            width=3,
+            textvariable=self.var_levelup_min_gains,
+            justify="center",
+            command=self._on_change_levelup_ctrl,
+        )
+        sp_min.pack(side="left", padx=(0, 2))
+        sp_min.bind("<Return>", lambda _e: self._on_change_levelup_ctrl())
+        sp_min.bind("<FocusOut>", lambda _e: self._on_change_levelup_ctrl())
+        ttk.Label(lu_frame, text="项").pack(side="left", padx=(0, 12))
+        ttk.Label(lu_frame, text="最多尝试:").pack(side="left", padx=(0, 4))
+        sp_max = ttk.Spinbox(
+            lu_frame,
+            from_=1,
+            to=200,
+            width=4,
+            textvariable=self.var_levelup_max_attempts,
+            justify="center",
+            command=self._on_change_levelup_ctrl,
+        )
+        sp_max.pack(side="left", padx=(0, 2))
+        sp_max.bind("<Return>", lambda _e: self._on_change_levelup_ctrl())
+        sp_max.bind("<FocusOut>", lambda _e: self._on_change_levelup_ctrl())
+        ttk.Label(lu_frame, text="次").pack(side="left", padx=(0, 8))
+        self.lbl_levelup_ctrl = ttk.Label(lu_frame, text="Hook 未连接", foreground="#666666")
+        self.lbl_levelup_ctrl.pack(side="right")
 
         batch = ttk.LabelFrame(self.root, text="一键强化（针对当前所有我方角色）")
         batch.pack(fill="x", **pad)
@@ -540,6 +684,42 @@ class FEFWTrainerApp:
             ttk.Label(d_custom, text=label).pack(side="left", padx=(2, 6))
         ttk.Button(d_custom, text="读取当前", command=self._fill_date_inputs_from_current).pack(side="left", padx=(4, 6))
         ttk.Button(d_custom, text="应用修改", command=self._apply_custom_gmap_date).pack(side="left")
+
+        spawn_frame = ttk.LabelFrame(self.root, text="大地图生成遭遇战敌人（需加载 GmapEnemySpawn，无需重编游戏）")
+        spawn_frame.pack(fill="x", **pad)
+
+        sframe = ttk.Frame(spawn_frame)
+        sframe.pack(fill="x", padx=10, pady=6)
+        ttk.Label(sframe, text="位置:").pack(side="left", padx=(0, 3))
+        cb_mode = ttk.Combobox(
+            sframe,
+            textvariable=self.var_gmap_spawn_mode,
+            values=("主角附近据点", "全图随机据点", "免费触发刃鸣"),
+            state="readonly",
+            width=11,
+        )
+        cb_mode.pack(side="left", padx=(0, 6))
+        ttk.Label(sframe, text="类型:").pack(side="left", padx=(0, 3))
+        cb_btype = ttk.Combobox(
+            sframe,
+            textvariable=self.var_gmap_spawn_btype,
+            values=("棋盘地图战", "指示战(可跳过)"),
+            state="readonly",
+            width=12,
+        )
+        cb_btype.pack(side="left", padx=(0, 6))
+        ttk.Label(sframe, text="数量:").pack(side="left", padx=(0, 3))
+        ttk.Spinbox(
+            sframe,
+            from_=1,
+            to=20,
+            width=3,
+            textvariable=self.var_gmap_spawn_count,
+            justify="center",
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(sframe, text="立即生成", command=self._trigger_gmap_enemy_spawn).pack(side="left", padx=(0, 6))
+        self.lbl_gmap_spawn_ctrl = ttk.Label(sframe, text="DLL 未连接", foreground="#666666")
+        self.lbl_gmap_spawn_ctrl.pack(side="right")
 
         recall = ttk.LabelFrame(self.root, text="鉴赏解锁（写入内存后在游戏中保存即可持久化）")
         recall.pack(fill="x", **pad)
@@ -835,6 +1015,353 @@ class FEFWTrainerApp:
         if cur is not None and cur != GMAP_MOVE_CUSTOM:
             self.mem.write_u32(entry + 0x20, GMAP_MOVE_CUSTOM)
 
+    def _find_gmap_param_entry_by_hash(self, key_hash: int):
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+        if not mgr:
+            return None
+        table = self.mem.read_u64(mgr + OFF_GMAP_PARAM_TABLE)
+        if not table:
+            return None
+        hdr = self.mem.read_bytes(table + 0x08, 0x20)
+        if not hdr:
+            return None
+        buckets, bucket_count, _, size = struct.unpack("<QQQQ", hdr)
+        if not buckets or not bucket_count or not size:
+            return None
+        return self._lookup_param_entry(buckets, bucket_count, key_hash)
+
+    def _on_toggle_gmap_free_resonance(self):
+        if not self.var_gmap_free_resonance.get() and self.mem.attach("fefw.exe"):
+            for key_hash, _, def_v in self.gmap_resonance_hashes:
+                found = self.gmap_resonance_entries.get(key_hash) or self._find_gmap_param_entry_by_hash(key_hash)
+                if found:
+                    node, entry = found
+                    if self.mem.read_u64(node + 0x10) == key_hash:
+                        self.mem.write_u32(entry + 0x20, def_v)
+
+    def _apply_gmap_free_resonance(self):
+        if not self.var_gmap_free_resonance.get():
+            return
+        for key_hash, custom_v, _ in self.gmap_resonance_hashes:
+            found = self.gmap_resonance_entries.get(key_hash)
+            if not found or self.mem.read_u64(found[0] + 0x10) != key_hash:
+                found = self._find_gmap_param_entry_by_hash(key_hash)
+                if found:
+                    self.gmap_resonance_entries[key_hash] = found
+            if not found:
+                continue
+            _, entry = found
+            cur = self.mem.read_u32(entry + 0x20)
+            if cur is not None and cur != custom_v:
+                self.mem.write_u32(entry + 0x20, custom_v)
+
+    def _read_cstr(self, addr: int, max_len: int = 128) -> str:
+        if not addr:
+            return ""
+        raw = self.mem.read_bytes(addr, max_len)
+        if not raw:
+            return ""
+        idx = raw.find(b"\x00")
+        if idx != -1:
+            raw = raw[:idx]
+        return raw.decode("utf-8", errors="ignore")
+
+    def _find_shop_vec(self, shop_name: str):
+        shop_file = self.mem.read_u64(MAIN_BASE + OFF_SHOP_FILE)
+        if not shop_file:
+            return None
+        count = self.mem.read_u64(shop_file + 0x70)
+        node = self.mem.read_u64(shop_file + 0x68)
+        if not count or not node or count > 4096:
+            return None
+        for _ in range(count):
+            if not node:
+                break
+            grp = self.mem.read_u64(node + 0x18)
+            if grp:
+                name_ptr = self.mem.read_u64(grp + 0x08)
+                if self._read_cstr(name_ptr, 96) == shop_name:
+                    vec_addr = self.mem.read_u64(grp + 0x18)
+                    if vec_addr:
+                        return vec_addr
+            node = self.mem.read_u64(node)
+        return None
+
+    def _restore_shop(self, shop_name: str):
+        st = self.custom_shops.pop(shop_name, None)
+        if not st:
+            return
+        if self.mem.handle and st["pid"] == self.mem.pid:
+            if st["vec_addr"] and st["orig_vec"]:
+                self.mem.write_bytes(st["vec_addr"], st["orig_vec"])
+            if st["alloc"]:
+                self.mem.free_mem(st["alloc"])
+
+    def _apply_shop_items(self, shop_name: str, items):
+        if not items:
+            return
+        st = self.custom_shops.get(shop_name)
+        if st and st["pid"] != self.mem.pid:
+            self.custom_shops.pop(shop_name, None)
+            st = None
+
+        vec_addr = self._find_shop_vec(shop_name)
+        if not vec_addr:
+            return
+
+        if st and st["alloc"] and st["vec_addr"] == vec_addr:
+            cur_v0 = self.mem.read_u64(vec_addr)
+            if cur_v0 == st["alloc"]:
+                return
+
+        orig_vec = self.mem.read_bytes(vec_addr, 24)
+        if not orig_vec:
+            return
+        orig_v0, orig_v1, _ = struct.unpack("<QQQ", orig_vec)
+        if not orig_v0 or orig_v1 <= orig_v0:
+            return
+
+        # Pick first existing ShopData as a 0x70-byte template
+        d0 = self.mem.read_u64(orig_v0)
+        tmpl_sd = self.mem.read_u64(d0) if d0 else 0
+        if not tmpl_sd:
+            return
+        tmpl_bytes = self.mem.read_bytes(tmpl_sd, 0x70)
+        if not tmpl_bytes or len(tmpl_bytes) != 0x70:
+            return
+
+        n = len(items)
+        prod_off = 0
+        ptr_off = n * 0x18
+        sd_off = ptr_off + n * 8
+        in_off = sd_off + n * 0x70
+        total_size = in_off + n * 0x90
+
+        alloc = self.mem.alloc_mem(total_size)
+        if not alloc:
+            return
+
+        buf = bytearray(total_size)
+        for i, (item_idx, item_ptr, iid_ptr) in enumerate(items):
+            p_pos = prod_off + i * 0x18
+            ptr_pos = ptr_off + i * 8
+            sd_pos = sd_off + i * 0x70
+            in_pos = in_off + i * 0x90
+
+            ptr_addr = alloc + ptr_pos
+            sd_addr = alloc + sd_pos
+            in_addr = alloc + in_pos
+
+            struct.pack_into("<QQQ", buf, p_pos, ptr_addr, ptr_addr + 8, ptr_addr + 8)
+            struct.pack_into("<Q", buf, ptr_pos, sd_addr)
+            buf[sd_pos:sd_pos + 0x70] = tmpl_bytes
+            struct.pack_into("<Q", buf, sd_pos + 0x18, in_addr)
+            struct.pack_into("<Q", buf, sd_pos + 0x20, 0)
+            struct.pack_into("<Q", buf, sd_pos + 0x28, iid_ptr)
+            struct.pack_into("<Q", buf, sd_pos + 0x30, item_ptr)
+            struct.pack_into("<I", buf, sd_pos + 0x38, 0x00080001)
+            struct.pack_into("<I", buf, sd_pos + 0x6C, 1)  # unlimited stock
+            struct.pack_into("<QQQ", buf, in_pos, item_ptr, item_idx, 0)
+            struct.pack_into("<QQQ", buf, in_pos + 0x18, sd_addr, 0x414E4E4100000000 | item_idx, sd_addr)
+
+        if not self.mem.write_bytes(alloc, bytes(buf)):
+            self.mem.free_mem(alloc)
+            return
+
+        new_vec = struct.pack("<QQQ", alloc, alloc + n * 0x18, alloc + n * 0x18)
+        if not self.mem.write_bytes(vec_addr, new_vec):
+            self.mem.free_mem(alloc)
+            return
+
+        self.custom_shops[shop_name] = {
+            "pid": self.mem.pid,
+            "vec_addr": vec_addr,
+            "orig_vec": orig_vec,
+            "alloc": alloc,
+        }
+
+    def _apply_anna_shop_all(self):
+        if not self.mem.handle:
+            return
+        if not self.var_anna_shop_all.get():
+            for name in list(self.custom_shops.keys()):
+                self._restore_shop(name)
+            return
+
+        # Skip scanning ItemTable if both shops are already patched for current PID
+        item_st = self.custom_shops.get(DAGZION_ITEM_SHOP_NAME)
+        weap_st = self.custom_shops.get(DAGZION_WEAPON_SHOP_NAME)
+        if (
+            item_st and item_st["pid"] == self.mem.pid and self.mem.read_u64(item_st["vec_addr"]) == item_st["alloc"]
+            and weap_st and weap_st["pid"] == self.mem.pid and self.mem.read_u64(weap_st["vec_addr"]) == weap_st["alloc"]
+        ):
+            return
+
+        item_table = self.mem.read_u64(MAIN_BASE + OFF_ITEM_TABLE)
+        if not item_table:
+            return
+        r0 = self.mem.read_u64(item_table + 0x40) or 0
+        r1 = self.mem.read_u64(item_table + 0x48) or 0
+        if not r0 or r1 <= r0 or (r1 - r0) > 65536 * 8:
+            return
+        row_count = (r1 - r0) // 8
+        raw_ptrs = self.mem.read_bytes(r0, row_count * 8)
+        if not raw_ptrs:
+            return
+        ptrs = struct.unpack(f"<{row_count}Q", raw_ptrs)
+
+        weapons = []
+        props = []
+        skip_words = ("無し", "ダミー", "dummy", "チュートリアル", "通知")
+        for idx, p in enumerate(ptrs):
+            if not p:
+                continue
+            hdr = self.mem.read_bytes(p, 0x50)
+            if not hdr:
+                continue
+            iid_ptr = struct.unpack_from("<Q", hdr, 0x08)[0]
+            kind = hdr[0x49]
+            if kind == 0 or kind == 0x18:
+                continue
+            iid = self._read_cstr(iid_ptr, 80)
+            if not iid.startswith("IID_") or any(w in iid.lower() for w in skip_words):
+                continue
+            if kind == 0x01:
+                weapons.append((idx, p, iid_ptr))
+            else:
+                props.append((idx, p, iid_ptr))
+
+        self._apply_shop_items(DAGZION_ITEM_SHOP_NAME, props)
+        self._apply_shop_items(DAGZION_WEAPON_SHOP_NAME, weapons)
+
+    def _on_toggle_anna_shop_all(self):
+        if not self.mem.attach("fefw.exe"):
+            return
+        self._apply_anna_shop_all()
+
+    def _resolve_gmap_enemy_spawn_ctrl(self):
+        if not self.mem.pid:
+            self.gmap_enemy_spawn_ctrl_addr = None
+            self.gmap_enemy_spawn_ctrl_pid = None
+            return None
+        if self.gmap_enemy_spawn_ctrl_pid == self.mem.pid and self.gmap_enemy_spawn_ctrl_addr:
+            if self.mem.read_u32(self.gmap_enemy_spawn_ctrl_addr) == GMAP_ENEMY_SPAWN_MAGIC:
+                return self.gmap_enemy_spawn_ctrl_addr
+        info = find_module_info(self.mem.pid, GMAP_ENEMY_SPAWN_DLL)
+        if not info:
+            self.gmap_enemy_spawn_ctrl_addr = None
+            self.gmap_enemy_spawn_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_gmap_enemy_spawn_ctrl")
+        if rva is None:
+            self.gmap_enemy_spawn_ctrl_addr = None
+            self.gmap_enemy_spawn_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == GMAP_ENEMY_SPAWN_MAGIC:
+            self.gmap_enemy_spawn_ctrl_addr = addr
+            self.gmap_enemy_spawn_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _sync_gmap_enemy_spawn_status(self):
+        addr = self._resolve_gmap_enemy_spawn_ctrl()
+        if not addr:
+            self.lbl_gmap_spawn_ctrl.config(text="DLL 未连接(重启生效)", foreground="#666666")
+            return None
+        raw = self.mem.read_bytes(addr + 0x1C, 12)
+        if raw:
+            last_status, last_spawned, total_spawned = struct.unpack("<3I", raw)
+            if last_status == 1:
+                self.lbl_gmap_spawn_ctrl.config(
+                    text=f"已生成 +{last_spawned} (累计 {total_spawned})",
+                    foreground="#137333",
+                )
+            elif last_status == 2:
+                self.lbl_gmap_spawn_ctrl.config(text="请先进入大地图", foreground="#b06000")
+            elif last_status == 3:
+                self.lbl_gmap_spawn_ctrl.config(text="当前无可刷怪据点", foreground="#b06000")
+            else:
+                self.lbl_gmap_spawn_ctrl.config(text="DLL 已连接", foreground="#137333")
+        else:
+            self.lbl_gmap_spawn_ctrl.config(text="DLL 已连接", foreground="#137333")
+        return addr
+
+    def _trigger_gmap_enemy_spawn(self):
+        if not self.mem.attach("fefw.exe"):
+            messagebox.showwarning("未连接", "未检测到 fefw.exe，请先启动游戏。")
+            return
+        addr = self._resolve_gmap_enemy_spawn_ctrl()
+        if not addr:
+            messagebox.showwarning(
+                "未加载 GmapEnemySpawn DLL",
+                "未检测到 gmap_enemy_spawn.dll。\n"
+                "该 Mod 无需重新 Build，只需重启一次游戏即可自动加载。\n\n"
+                "提示：如果不想现在重启游戏，可先勾选上方「大地图刃鸣无消耗 & 100%刷怪」，"
+                "在游戏大地图里无限免费使用刃鸣刷遭遇战。",
+            )
+            return
+        mode_map = {"主角附近据点": 0, "全图随机据点": 1, "免费触发刃鸣": 2}
+        btype_map = {"棋盘地图战": 0, "指示战(可跳过)": 1}
+        mode = mode_map.get(self.var_gmap_spawn_mode.get(), 0)
+        btype = btype_map.get(self.var_gmap_spawn_btype.get(), 0)
+        try:
+            count = max(1, min(20, int(self.var_gmap_spawn_count.get().strip() or "3")))
+        except ValueError:
+            count = 3
+        dll_ver = self.mem.read_u32(addr + 0x04) or 1
+        before_cnt = self._get_gmap_troop_count() if dll_ver < 2 else None
+        cur_req = self.mem.read_u32(addr + 0x0C) or 0
+        self.mem.write_u32(addr + 0x14, mode)
+        self.mem.write_u32(addr + 0x18, count)
+        if dll_ver >= 2:
+            self.mem.write_u32(addr + 0x28, btype)
+        self.mem.write_u32(addr + 0x0C, (cur_req + 1) & 0xFFFFFFFF)
+        if dll_ver < 2 and before_cnt is not None:
+            self.root.after(200, lambda bc=before_cnt, bt=btype: self._patch_new_troops_battle_type(bc, bt))
+        self.lbl_gmap_spawn_ctrl.config(text="正在生成...", foreground="#0b5394")
+
+    def _get_gmap_troop_count(self):
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_TROOP_MGR)
+        if not mgr:
+            return None
+        impl = self.mem.read_u64(mgr + 8)
+        if not impl:
+            return None
+        raw = self.mem.read_bytes(impl + 8, 16)
+        if not raw:
+            return None
+        beg, end = struct.unpack("<QQ", raw)
+        if not beg or end < beg or (end - beg) > 0x100000:
+            return None
+        return (end - beg) // 8
+
+    def _patch_new_troops_battle_type(self, start_idx: int, btype: int):
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_TROOP_MGR)
+        if not mgr:
+            return
+        impl = self.mem.read_u64(mgr + 8)
+        if not impl:
+            return
+        raw = self.mem.read_bytes(impl + 8, 16)
+        if not raw:
+            return
+        beg, end = struct.unpack("<QQ", raw)
+        if not beg or end <= beg or (end - beg) > 0x100000:
+            return
+        total = (end - beg) // 8
+        for i in range(start_idx, total):
+            troop = self.mem.read_u64(beg + i * 8)
+            if not troop:
+                continue
+            flags = self.mem.read_u16(troop + 0x220)
+            if flags is None:
+                continue
+            new_flags = (flags | 0x0100) if btype == 0 else (flags & ~0x0100)
+            if new_flags != flags:
+                self.mem.write_u16(troop + 0x220, new_flags)
+
     def _lock_divine_sand(self):
         if not self.var_lock_divine_sand.get():
             return
@@ -847,6 +1374,188 @@ class FEFWTrainerApp:
         cur = self.mem.read_u32(sub + OFF_DIVINE_SAND_VAL)
         if cur is not None and cur <= 10000 and cur != DIVINE_SAND_LOCK_VAL:
             self.mem.write_u32(sub + OFF_DIVINE_SAND_VAL, DIVINE_SAND_LOCK_VAL)
+
+    def _resolve_gmap_no_encount_ctrl(self):
+        if not self.mem.pid:
+            self.gmap_no_encount_ctrl_addr = None
+            self.gmap_no_encount_ctrl_pid = None
+            return None
+        if self.gmap_no_encount_ctrl_pid == self.mem.pid and self.gmap_no_encount_ctrl_addr:
+            magic = self.mem.read_u32(self.gmap_no_encount_ctrl_addr)
+            if magic == GMAP_NO_ENCOUNT_MAGIC:
+                return self.gmap_no_encount_ctrl_addr
+        info = find_module_info(self.mem.pid, GMAP_NO_ENCOUNT_DLL)
+        if not info:
+            self.gmap_no_encount_ctrl_addr = None
+            self.gmap_no_encount_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_gmap_no_encount_ctrl")
+        if rva is None:
+            self.gmap_no_encount_ctrl_addr = None
+            self.gmap_no_encount_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == GMAP_NO_ENCOUNT_MAGIC:
+            self.gmap_no_encount_ctrl_addr = addr
+            self.gmap_no_encount_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _on_toggle_gmap_no_encount(self):
+        if not self.mem.attach("fefw.exe"):
+            return
+        addr = self._resolve_gmap_no_encount_ctrl()
+        if not addr and self.var_gmap_no_encount.get():
+            messagebox.showwarning(
+                "未加载 Hook DLL",
+                "未检测到 gmap_no_encount.dll。\n"
+                "请先关闭游戏，在启动器启用「Gmap No Encounter」并重新 Build 一次后启动游戏。",
+            )
+            return
+        self._apply_gmap_no_encount()
+
+    def _apply_gmap_no_encount(self):
+        addr = self._resolve_gmap_no_encount_ctrl()
+        if not addr:
+            return
+        want = 1 if self.var_gmap_no_encount.get() else 0
+        cur = self.mem.read_u32(addr + 0x0C)
+        if cur != want:
+            self.mem.write_u32(addr + 0x0C, want)
+
+    @staticmethod
+    def _parse_mult(var: tk.StringVar) -> int:
+        try:
+            v = int(var.get().strip())
+        except Exception:
+            return 1
+        return max(1, min(99, v))
+
+    def _resolve_exp_mastery_ctrl(self):
+        if not self.mem.pid:
+            self.exp_mastery_ctrl_addr = None
+            self.exp_mastery_ctrl_pid = None
+            return None
+        if self.exp_mastery_ctrl_pid == self.mem.pid and self.exp_mastery_ctrl_addr:
+            if self.mem.read_u32(self.exp_mastery_ctrl_addr) == EXP_MASTERY_MULT_MAGIC:
+                return self.exp_mastery_ctrl_addr
+        info = find_module_info(self.mem.pid, EXP_MASTERY_MULT_DLL)
+        if not info:
+            self.exp_mastery_ctrl_addr = None
+            self.exp_mastery_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_exp_mastery_ctrl")
+        if rva is None:
+            self.exp_mastery_ctrl_addr = None
+            self.exp_mastery_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == EXP_MASTERY_MULT_MAGIC:
+            self.exp_mastery_ctrl_addr = addr
+            self.exp_mastery_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _sync_exp_mastery_ctrl(self):
+        addr = self._resolve_exp_mastery_ctrl()
+        if not addr:
+            self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
+            return False
+        self.lbl_mult_ctrl.config(text="Hook 已连接", foreground="#137333")
+        want = (
+            self._parse_mult(self.var_exp_mult),
+            self._parse_mult(self.var_class_mult),
+            self._parse_mult(self.var_weapon_mult),
+        )
+        raw = self.mem.read_bytes(addr + 0x0C, 12)
+        if not raw or struct.unpack("<3I", raw) != want:
+            self.mem.write_bytes(addr + 0x0C, struct.pack("<3I", *want))
+        return True
+
+    def _on_change_mult(self):
+        if not self.mem.attach("fefw.exe"):
+            return
+        if not self._sync_exp_mastery_ctrl():
+            if any(
+                self._parse_mult(v) > 1
+                for v in (self.var_exp_mult, self.var_class_mult, self.var_weapon_mult)
+            ):
+                messagebox.showwarning(
+                    "未加载 Hook DLL",
+                    "未检测到 exp_mastery_mult.dll。\n"
+                    "请先关闭游戏，在启动器启用「EXP & Mastery Multiplier」并重新 Build 一次后启动游戏。",
+                )
+
+    def _reset_mults(self):
+        self.var_exp_mult.set("1")
+        self.var_class_mult.set("1")
+        self.var_weapon_mult.set("1")
+        if self.mem.attach("fefw.exe"):
+            self._sync_exp_mastery_ctrl()
+
+    @staticmethod
+    def _parse_int_clamped(var: tk.StringVar, default: int, lo: int, hi: int) -> int:
+        try:
+            v = int(var.get().strip())
+        except Exception:
+            return default
+        return max(lo, min(hi, v))
+
+    def _resolve_level_up_ctrl(self):
+        if not self.mem.pid:
+            self.level_up_ctrl_addr = None
+            self.level_up_ctrl_pid = None
+            return None
+        if self.level_up_ctrl_pid == self.mem.pid and self.level_up_ctrl_addr:
+            if self.mem.read_u32(self.level_up_ctrl_addr) == LEVEL_UP_CTRL_MAGIC:
+                return self.level_up_ctrl_addr
+        info = find_module_info(self.mem.pid, LEVEL_UP_CTRL_DLL)
+        if not info:
+            self.level_up_ctrl_addr = None
+            self.level_up_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_level_up_ctrl")
+        if rva is None:
+            self.level_up_ctrl_addr = None
+            self.level_up_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == LEVEL_UP_CTRL_MAGIC:
+            self.level_up_ctrl_addr = addr
+            self.level_up_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _sync_level_up_ctrl(self):
+        addr = self._resolve_level_up_ctrl()
+        if not addr:
+            self.lbl_levelup_ctrl.config(text="Hook 未连接", foreground="#666666")
+            return False
+        self.lbl_levelup_ctrl.config(text="Hook 已连接", foreground="#137333")
+        min_gains = (
+            self._parse_int_clamped(self.var_levelup_min_gains, 4, 1, 9)
+            if self.var_levelup_auto.get()
+            else 0
+        )
+        max_attempts = self._parse_int_clamped(self.var_levelup_max_attempts, 50, 1, 200)
+        want = (min_gains, max_attempts)
+        raw = self.mem.read_bytes(addr + 0x0C, 8)
+        if not raw or struct.unpack("<2I", raw) != want:
+            self.mem.write_bytes(addr + 0x0C, struct.pack("<2I", *want))
+        return True
+
+    def _on_change_levelup_ctrl(self):
+        if not self.mem.attach("fefw.exe"):
+            return
+        if not self._sync_level_up_ctrl() and self.var_levelup_auto.get():
+            messagebox.showwarning(
+                "未加载新版 Hook DLL",
+                "未检测到新版 level_up_reroll.dll（缺少 g_level_up_ctrl）。\n"
+                "请先关闭游戏，用 level_up_reroll.new.dll 替换 level_up_reroll.dll 后重新启动游戏。",
+            )
 
     def _freeze_gmap_turn(self):
         if not self.var_freeze_gmap_turn.get():
@@ -1195,6 +1904,7 @@ class FEFWTrainerApp:
                 else:
                     self.recall_flag_overrides[fname] = val
             self._sync_recall_ctrl()
+        self._apply_gmap_no_encount()
 
         def render_event(_=None):
             sel = lb.curselection()
@@ -1230,6 +1940,7 @@ class FEFWTrainerApp:
             for v in flag_vars.values():
                 v.set(-1)
             self._sync_recall_ctrl()
+        self._apply_gmap_no_encount()
 
         ttk.Button(btn_bar, text="本页全开启", command=lambda: set_current_all(1)).pack(side="left", padx=(0, 6))
         ttk.Button(btn_bar, text="本页全默认", command=lambda: set_current_all(-1)).pack(side="left", padx=(0, 6))
@@ -1246,13 +1957,28 @@ class FEFWTrainerApp:
         if not self.mem.attach("fefw.exe"):
             self.recall_ctrl_addr = None
             self.recall_ctrl_pid = None
+            self.gmap_no_encount_ctrl_addr = None
+            self.gmap_no_encount_ctrl_pid = None
+            self.gmap_enemy_spawn_ctrl_addr = None
+            self.gmap_enemy_spawn_ctrl_pid = None
+            self.exp_mastery_ctrl_addr = None
+            self.exp_mastery_ctrl_pid = None
+            self.level_up_ctrl_addr = None
+            self.level_up_ctrl_pid = None
             self.lbl_status.config(text="未检测到 fefw.exe（请先启动游戏）", foreground="#b00020")
             self.lbl_counts.config(text="我方(出战): -   我方(营地): -   敌方: -   友军: -")
             self.lbl_gmap_date.config(text="当前日期: -   |   截止日期: -")
             self.lbl_recall_ctrl.config(text="Hook 未连接", foreground="#666666")
+            self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
+            self.lbl_levelup_ctrl.config(text="Hook 未连接", foreground="#666666")
+            self.lbl_gmap_spawn_ctrl.config(text="DLL 未连接", foreground="#666666")
             return
 
         self._sync_recall_ctrl()
+        self._apply_gmap_no_encount()
+        self._sync_gmap_enemy_spawn_status()
+        self._sync_exp_mastery_ctrl()
+        self._sync_level_up_ctrl()
 
         mgr = self.mem.read_u64(MAIN_BASE + OFF_UNIT_MANAGER)
         units = self.mem.read_u64(mgr + 0x38) if mgr else None
@@ -1264,10 +1990,13 @@ class FEFWTrainerApp:
             self.peak_hp.clear()
             self.gmap_lock_snapshot = None
             self.gmap_move_entry = None
+            self.gmap_resonance_entries.clear()
             self.last_units_ptr = units
 
         self._freeze_gmap_turn()
         self._apply_gmap_move()
+        self._apply_gmap_free_resonance()
+        self._apply_anna_shop_all()
         self._lock_divine_sand()
         self._refresh_gmap_date_label()
 
