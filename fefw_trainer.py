@@ -9,6 +9,7 @@ import ctypes.wintypes as wt
 from datetime import datetime, timedelta
 import os
 import struct
+import sys
 import time
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -19,6 +20,15 @@ from custom_encounter_menu import (
     CustomEncounterPanel,
     pack_ctrl as ce_pack_ctrl,
     unpack_ctrl_v1 as ce_unpack_ctrl_v1,
+)
+from i18n import (
+    LABEL_BY_LANG,
+    LANG_LABELS,
+    RELIANCE_AFFINITY_I18N,
+    RELIANCE_RANK_I18N,
+    STAT_NAMES_I18N,
+    detect_windows_ui_language,
+    tr,
 )
 
 # Windows API constants
@@ -306,25 +316,61 @@ CHAR_CN_MAP = {
 }
 
 
-def format_recall_flag_cn(flag: str) -> str:
+CHAR_EN_MAP = {
+    "カイ": "Cai",
+    "ディートリヒ": "Dietrich",
+    "セオドラ": "Theodora",
+    "レダ": "Leda",
+    "ベルトラン": "Bertrand",
+    "タリムーン": "Talimoon",
+    "オルヘル": "Olhel",
+    "アナトリア": "Anatolia",
+    "ティアラ": "Tiara",
+    "エスメラルダ": "Esmeralda",
+    "オリンピア": "Olympia",
+    "クレオブロス": "Cleobulus",
+    "ファビオ": "Fabio",
+    "ボナパルテ": "Bonaparte",
+    "ミュソン": "Myson",
+    "コウカ": "Kouka",
+    "トロイア": "Troia",
+    "セントリオン": "Centurion",
+    "ピーテル": "Pieter",
+    "アウロラ": "Aurora",
+}
+
+
+def format_recall_flag(flag: str, lang: str = "zh") -> str:
+    if lang == "ja":
+        return flag
+    cmap = CHAR_CN_MAP if lang == "zh" else CHAR_EN_MAP
     if flag.startswith("MS限定_第三部_現地_"):
         who = flag.removeprefix("MS限定_第三部_現地_")
-        return f"在场：{CHAR_CN_MAP.get(who, who)}"
+        lbl = "在场" if lang == "zh" else "On-Site"
+        return f"{lbl}: {cmap.get(who, who)}"
     if flag.startswith("MS限定_第三部_正式加入生存_"):
         who = flag.removeprefix("MS限定_第三部_正式加入生存_")
-        return f"正式加入生存：{CHAR_CN_MAP.get(who, who)}"
+        lbl = "正式加入生存" if lang == "zh" else "Recruited & Alive"
+        return f"{lbl}: {cmap.get(who, who)}"
     if flag.startswith("MS限定_加入生存_"):
         who = flag.removeprefix("MS限定_加入生存_")
-        return f"加入生存：{CHAR_CN_MAP.get(who, who)}"
+        lbl = "加入生存" if lang == "zh" else "Joined & Alive"
+        return f"{lbl}: {cmap.get(who, who)}"
     if flag.startswith("MS限定_第三部_拠点_"):
         who = flag.removeprefix("MS限定_第三部_拠点_")
-        return f"据点在场：{CHAR_CN_MAP.get(who, who)}"
+        lbl = "据点在场" if lang == "zh" else "At Base"
+        return f"{lbl}: {cmap.get(who, who)}"
     if flag.startswith("死亡_"):
         who = flag.removeprefix("死亡_")
-        return f"角色死亡：{CHAR_CN_MAP.get(who, who)}"
+        lbl = "角色死亡" if lang == "zh" else "Dead"
+        return f"{lbl}: {cmap.get(who, who)}"
     if flag.startswith("MS限定_第三部_真焔将_"):
         return flag.removeprefix("MS限定_第三部_")
     return flag
+
+
+def format_recall_flag_cn(flag: str) -> str:
+    return format_recall_flag(flag, "zh")
 
 
 def _find_romfs_file(*rel_parts):
@@ -343,6 +389,8 @@ def _find_romfs_file(*rel_parts):
                 break
             cur = parent
 
+    if getattr(sys, "frozen", False):
+        add_ancestors(os.path.dirname(os.path.abspath(sys.executable)), 3)
     add_ancestors(os.path.dirname(os.path.abspath(__file__)), 3)
     add_ancestors(os.getcwd(), 3)
 
@@ -469,45 +517,8 @@ def _load_person_name_tables() -> dict[str, dict[str, str]]:
 
 
 def _detect_ui_language() -> str:
-    """Detect preferred UI language ('zh', 'en', or 'ja') from fefw.ini or Windows UI locale."""
-    import configparser
-
-    ini_candidates = [
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fefw.ini"),
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "fefw.ini"),
-        os.path.join(os.getcwd(), "fefw.ini"),
-    ]
-    ui_lang = ""
-    for ini_path in ini_candidates:
-        if os.path.isfile(ini_path):
-            cp = configparser.ConfigParser()
-            try:
-                cp.read(ini_path, encoding="utf-8")
-                ui_lang = cp.get("gfx", "ui_language", fallback="").strip().lower()
-                if ui_lang:
-                    break
-            except Exception:
-                pass
-
-    if ui_lang in ("zh", "zh-cn", "zh_cn", "zh-hans", "cn", "zh-tw", "zh_tw", "tw"):
-        return "zh"
-    if ui_lang in ("en", "en-us", "en_us", "en-gb", "en_gb"):
-        return "en"
-    if ui_lang in ("ja", "ja-jp", "ja_jp", "jp"):
-        return "ja"
-
-    try:
-        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-        primary = lang_id & 0x3FF
-        if primary == 0x11:
-            return "ja"
-        if primary == 0x09:
-            return "en"
-        if primary == 0x04:
-            return "zh"
-    except Exception:
-        pass
-    return "zh"
+    """Detect preferred UI language ('zh', 'ja', or 'en') purely from Windows UI locale."""
+    return detect_windows_ui_language()
 
 
 def load_part3_recall_events():
@@ -716,10 +727,22 @@ class TrainerCustomEncounterLink:
 class FEFWTrainerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("FEFW 火焰纹章：万紫千红 金手指 v1.2")
-        self.root.geometry("820x780")
-        self.root.minsize(720, 640)
+        self._i18n_widgets = []
+        self.name_lang_labels = LANG_LABELS
+        init_lang = _detect_ui_language()
+        init_label = LABEL_BY_LANG.get(init_lang, "English")
+        self.var_ui_lang = tk.StringVar(value=init_label)
+        self.var_name_lang = tk.StringVar(value=init_label)
+
+        self.root.title(self._t("app.title"))
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        init_w = min(840, max(640, screen_w - 80))
+        init_h = min(820, max(540, screen_h - 80))
+        self.root.geometry(f"{init_w}x{init_h}")
+        self.root.minsize(480, 360)
         self.root.resizable(True, True)
+        self._tab_canvases = {}
 
         self.mem = ProcessMemory()
         self.custom_encounter_link = TrainerCustomEncounterLink(self.mem)
@@ -733,10 +756,6 @@ class FEFWTrainerApp:
         self.item_kind_cache = {}
         self.name_cache = {}
         self.person_name_tables = _load_person_name_tables()
-        self.name_lang_labels = {"中文": "zh", "English": "en", "日本語": "ja"}
-        init_lang = _detect_ui_language()
-        init_label = next((k for k, v in self.name_lang_labels.items() if v == init_lang), "中文")
-        self.var_name_lang = tk.StringVar(value=init_label)
         self.last_ui_refresh = 0.0
         self.visible_units = []  # [(unit_addr, name, kind)]
         self.recall_ctrl_addr = None
@@ -770,10 +789,11 @@ class FEFWTrainerApp:
         self.var_gmap_no_encount = tk.BooleanVar(value=False)
         self.var_gmap_free_resonance = tk.BooleanVar(value=False)
         self.var_anna_shop_all = tk.BooleanVar(value=False)
-        self.var_gmap_spawn_mode = tk.StringVar(value="主角附近据点")
-        self.var_gmap_spawn_btype = tk.StringVar(value="棋盘地图战")
+        self.var_gmap_spawn_mode = tk.StringVar(value=self._t("spawn.mode_near"))
+        self.var_gmap_spawn_btype = tk.StringVar(value=self._t("spawn.btype_map"))
         self.var_gmap_spawn_count = tk.StringVar(value="3")
         self.var_gmap_spawn_level = tk.StringVar(value="0")
+        self.var_gmap_clear_count = tk.StringVar(value="3")
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
         self.var_gold_input = tk.StringVar(value=str(GOLD_MAX))
         self.var_lock_gold = tk.BooleanVar(value=False)
@@ -790,91 +810,147 @@ class FEFWTrainerApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._tick()
 
+    def _ui_lang(self) -> str:
+        return LANG_LABELS.get(self.var_ui_lang.get(), "en")
+
+    def _t(self, key: str, **kwargs) -> str:
+        return tr(self._ui_lang(), key, **kwargs)
+
+    def _bind_text(self, widget, key: str):
+        widget.config(text=self._t(key))
+        self._i18n_widgets.append((widget, key))
+        return widget
+
+    def _on_change_ui_lang(self, _event=None):
+        self.root.title(self._t("app.title"))
+        for w, key in self._i18n_widgets:
+            if w.winfo_exists():
+                w.config(text=self._t(key))
+
+        tab_keys = ("tab.main", "tab.gmap", "tab.encounter")
+        for idx, key in enumerate(tab_keys):
+            self.notebook.tab(idx, text=self._t(key))
+
+        mode_idx = max(0, self.cb_gmap_spawn_mode.current())
+        mode_vals = (self._t("spawn.mode_near"), self._t("spawn.mode_rand"), self._t("spawn.mode_res"))
+        self.cb_gmap_spawn_mode["values"] = mode_vals
+        self.cb_gmap_spawn_mode.current(min(mode_idx, len(mode_vals) - 1))
+
+        btype_idx = max(0, self.cb_gmap_spawn_btype.current())
+        btype_vals = (self._t("spawn.btype_map"), self._t("spawn.btype_inst"))
+        self.cb_gmap_spawn_btype["values"] = btype_vals
+        self.cb_gmap_spawn_btype.current(min(btype_idx, len(btype_vals) - 1))
+
+        self.tree.heading("force", text=self._t("mon.col_force"))
+        self.tree.heading("name", text=self._name_col_heading())
+        self.tree.heading("hp", text=self._t("mon.col_hp"))
+        self.tree.heading("peak", text=self._t("mon.col_peak"))
+
+        # Also sync character name language to match UI language
+        self.var_name_lang.set(self.var_ui_lang.get())
+        self._on_change_name_lang()
+
+        if not self._selected_unit_addr():
+            self.lbl_detail.config(text=self._t("mon.detail_empty"))
+        else:
+            self._on_select_unit()
+
+        self.last_ui_refresh = 0.0
+        self._process_frame()
+
     def _build_ui(self):
         pad = {"padx": 10, "pady": 4}
 
-        top = ttk.LabelFrame(self.root, text="进程状态")
+        top = self._bind_text(ttk.LabelFrame(self.root), "top.process_status")
         top.pack(fill="x", padx=12, pady=(8, 4))
 
-        self.lbl_status = ttk.Label(top, text="正在查找 fefw.exe ...", font=("Microsoft YaHei UI", 10, "bold"))
-        self.lbl_status.pack(anchor="w", padx=10, pady=4)
+        top_row = ttk.Frame(top)
+        top_row.pack(fill="x", padx=10, pady=4)
+        self.lbl_status = ttk.Label(top_row, text=self._t("status.searching"), font=("Microsoft YaHei UI", 10, "bold"))
+        self.lbl_status.pack(side="left")
 
-        self.lbl_counts = ttk.Label(top, text="我方(出战): -   我方(营地): -   敌方: -   友军: -")
+        lang_box = ttk.Frame(top_row)
+        lang_box.pack(side="right")
+        self._bind_text(ttk.Label(lang_box), "top.ui_lang").pack(side="left", padx=(0, 4))
+        cb_ui_lang = ttk.Combobox(
+            lang_box,
+            textvariable=self.var_ui_lang,
+            values=list(LANG_LABELS.keys()),
+            state="readonly",
+            width=9,
+        )
+        cb_ui_lang.pack(side="left")
+        cb_ui_lang.bind("<<ComboboxSelected>>", self._on_change_ui_lang)
+
+        self.lbl_counts = ttk.Label(top, text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
         self.lbl_counts.pack(anchor="w", padx=10, pady=(0, 6))
 
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=12, pady=(4, 10))
 
-        tab_main = ttk.Frame(self.notebook)
-        tab_gmap = ttk.Frame(self.notebook)
-        self.tab_encounter = ttk.Frame(self.notebook)
-        self.notebook.add(tab_main, text="  实时修改 & 单位  ")
-        self.notebook.add(tab_gmap, text="  大地图 & 鉴赏  ")
-        self.notebook.add(self.tab_encounter, text="  自定义遭遇战 [需要Mod]  ")
+        _, tab_main, _ = self._create_scrollable_tab(self._t("tab.main"))
+        _, tab_gmap, _ = self._create_scrollable_tab(self._t("tab.gmap"))
+        self.tab_encounter_outer, self.tab_encounter, _ = self._create_scrollable_tab(self._t("tab.encounter"))
         self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self.root.bind("<MouseWheel>", self._on_root_mousewheel)
+        self.root.bind("<Shift-MouseWheel>", self._on_root_shift_mousewheel)
 
-        opts = ttk.LabelFrame(tab_main, text="实时锁定功能（无需重启游戏）")
+        opts = self._bind_text(ttk.LabelFrame(tab_main), "lock.frame")
         opts.pack(fill="x", **pad)
 
         grid = ttk.Frame(opts)
         grid.pack(fill="x", padx=10, pady=6)
 
-        ttk.Checkbutton(grid, text="我方不掉血（锁当前最高HP）", variable=self.var_god_player).grid(row=0, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(grid, text="一击必杀（敌方血量锁定为 1）", variable=self.var_ohk).grid(row=0, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(grid, text="我方无限行动（待机自动刷新）", variable=self.var_inf_action).grid(row=1, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(grid, text="敌方弱化（全属性清零/必中破防）", variable=self.var_weaken_enemy).grid(row=1, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(grid, text="绿军友军不掉血", variable=self.var_god_ally).grid(row=2, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(grid, text="一战升级（我方经验锁定 99）", variable=self.var_lock_exp).grid(row=2, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(grid, text="无限武器耐久", variable=self.var_inf_weapons).grid(row=3, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(grid, text="无限魔法次数", variable=self.var_inf_magic).grid(row=3, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(grid, text="无限药品次数", variable=self.var_inf_medicine).grid(row=4, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_god_player), "lock.god_player").grid(row=0, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_ohk), "lock.ohk").grid(row=0, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_inf_action), "lock.inf_action").grid(row=1, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_weaken_enemy), "lock.weaken_enemy").grid(row=1, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_god_ally), "lock.god_ally").grid(row=2, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_lock_exp), "lock.exp99").grid(row=2, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_inf_weapons), "lock.inf_weapons").grid(row=3, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_inf_magic), "lock.inf_magic").grid(row=3, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(grid, variable=self.var_inf_medicine), "lock.inf_medicine").grid(row=4, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="冻结大地图回合（锁当前日期）",
             variable=self.var_freeze_gmap_turn,
             command=self._on_toggle_freeze_gmap,
-        ).grid(row=4, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(
+        ), "lock.freeze_gmap").grid(row=4, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="大地图移动力改为 10（原为 3）",
             variable=self.var_gmap_move_10,
             command=self._on_toggle_gmap_move,
-        ).grid(row=5, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(
+        ), "lock.gmap_move10").grid(row=5, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="锁定天刻之白沙为 100（无限加护）",
             variable=self.var_lock_divine_sand,
-        ).grid(row=5, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(
+        ), "lock.divine_sand").grid(row=5, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="大地图路过敌兵不遇敌（免战）[需要Mod: FefwTrainerMods]",
             variable=self.var_gmap_no_encount,
             command=self._on_toggle_gmap_no_encount,
-        ).grid(row=6, column=0, sticky="w", pady=2, padx=(0, 20))
-        ttk.Checkbutton(
+        ), "lock.gmap_no_encount").grid(row=6, column=0, sticky="w", pady=2, padx=(0, 20))
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="大地图刃鸣无消耗 & 100%刷怪",
             variable=self.var_gmap_free_resonance,
             command=self._on_toggle_gmap_free_resonance,
-        ).grid(row=6, column=1, sticky="w", pady=2)
-        ttk.Checkbutton(
+        ), "lock.gmap_free_resonance").grid(row=6, column=1, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(
             grid,
-            text="全图鉴商店（达古扎道具店卖全道具 / 武器店卖全武器，无限库存）",
             variable=self.var_anna_shop_all,
             command=self._on_toggle_anna_shop_all,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
+        ), "lock.anna_shop_all").grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
 
-        mult_frame = ttk.LabelFrame(tab_main, text="获取倍率调节 [需要Mod: FefwTrainerMods]（Hook 模式，仅对我方有效，1 = 原倍）")
+        mult_frame = self._bind_text(ttk.LabelFrame(tab_main), "mult.frame")
         mult_frame.pack(fill="x", **pad)
 
         mframe = ttk.Frame(mult_frame)
         mframe.pack(fill="x", padx=10, pady=6)
-        for label_text, var in (
-            ("经验值倍率:", self.var_exp_mult),
-            ("兵种熟练度:", self.var_class_mult),
-            ("武器熟练度:", self.var_weapon_mult),
+        for label_key, var in (
+            ("mult.exp", self.var_exp_mult),
+            ("mult.class", self.var_class_mult),
+            ("mult.weapon", self.var_weapon_mult),
         ):
-            ttk.Label(mframe, text=label_text).pack(side="left", padx=(0, 4))
+            self._bind_text(ttk.Label(mframe), label_key).pack(side="left", padx=(0, 4))
             sp = ttk.Spinbox(
                 mframe,
                 from_=1,
@@ -887,23 +963,22 @@ class FEFWTrainerApp:
             sp.pack(side="left", padx=(0, 2))
             sp.bind("<Return>", lambda _e: self._on_change_mult())
             sp.bind("<FocusOut>", lambda _e: self._on_change_mult())
-            ttk.Label(mframe, text="倍").pack(side="left", padx=(0, 12))
-        ttk.Button(mframe, text="重置 1x", command=self._reset_mults).pack(side="left", padx=(0, 8))
-        self.lbl_mult_ctrl = ttk.Label(mframe, text="Hook 未连接", foreground="#666666")
+            self._bind_text(ttk.Label(mframe), "mult.unit_suffix").pack(side="left", padx=(0, 12))
+        self._bind_text(ttk.Button(mframe, command=self._reset_mults), "mult.reset").pack(side="left", padx=(0, 8))
+        self.lbl_mult_ctrl = ttk.Label(mframe, text=self._t("hook.disconnected"), foreground="#666666")
         self.lbl_mult_ctrl.pack(side="right")
 
-        levelup_frame = ttk.LabelFrame(tab_main, text="升级能力提升 [需要Mod: FefwTrainerMods]（Hook 模式，不达标自动重随并择优）")
+        levelup_frame = self._bind_text(ttk.LabelFrame(tab_main), "lu.frame")
         levelup_frame.pack(fill="x", **pad)
 
         lu_frame = ttk.Frame(levelup_frame)
         lu_frame.pack(fill="x", padx=10, pady=6)
-        ttk.Checkbutton(
+        self._bind_text(ttk.Checkbutton(
             lu_frame,
-            text="启用保底提升",
             variable=self.var_levelup_auto,
             command=self._on_change_levelup_ctrl,
-        ).pack(side="left", padx=(0, 12))
-        ttk.Label(lu_frame, text="至少提升能力数:").pack(side="left", padx=(0, 4))
+        ), "lu.enable").pack(side="left", padx=(0, 12))
+        self._bind_text(ttk.Label(lu_frame), "lu.min_gains").pack(side="left", padx=(0, 4))
         sp_min = ttk.Spinbox(
             lu_frame,
             from_=1,
@@ -916,8 +991,8 @@ class FEFWTrainerApp:
         sp_min.pack(side="left", padx=(0, 2))
         sp_min.bind("<Return>", lambda _e: self._on_change_levelup_ctrl())
         sp_min.bind("<FocusOut>", lambda _e: self._on_change_levelup_ctrl())
-        ttk.Label(lu_frame, text="项").pack(side="left", padx=(0, 12))
-        ttk.Label(lu_frame, text="最多尝试:").pack(side="left", padx=(0, 4))
+        self._bind_text(ttk.Label(lu_frame), "lu.stat_unit").pack(side="left", padx=(0, 12))
+        self._bind_text(ttk.Label(lu_frame), "lu.max_attempts").pack(side="left", padx=(0, 4))
         sp_max = ttk.Spinbox(
             lu_frame,
             from_=1,
@@ -930,85 +1005,85 @@ class FEFWTrainerApp:
         sp_max.pack(side="left", padx=(0, 2))
         sp_max.bind("<Return>", lambda _e: self._on_change_levelup_ctrl())
         sp_max.bind("<FocusOut>", lambda _e: self._on_change_levelup_ctrl())
-        ttk.Label(lu_frame, text="次").pack(side="left", padx=(0, 8))
-        self.lbl_levelup_ctrl = ttk.Label(lu_frame, text="Hook 未连接", foreground="#666666")
+        self._bind_text(ttk.Label(lu_frame), "lu.attempt_unit").pack(side="left", padx=(0, 8))
+        self.lbl_levelup_ctrl = ttk.Label(lu_frame, text=self._t("hook.disconnected"), foreground="#666666")
         self.lbl_levelup_ctrl.pack(side="right")
 
-        batch = ttk.LabelFrame(tab_main, text="一键强化（针对当前所有我方角色）")
+        batch = self._bind_text(ttk.LabelFrame(tab_main), "batch.frame")
         batch.pack(fill="x", **pad)
 
         bframe = ttk.Frame(batch)
         bframe.pack(fill="x", padx=10, pady=6)
-        ttk.Button(bframe, text="全员属性 +10", command=self._boost_all_stats).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="全员熟练度拉满 (S+)", command=self._max_all_mastery).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="全员经验设为 99", command=self._set_all_exp99).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="刷新我方行动", command=self._refresh_all_actions).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="重置峰值血量", command=self._reset_peak_hp).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="全员还原正常能力", command=self._restore_all_normal_stats).pack(side="left")
+        self._bind_text(ttk.Button(bframe, command=self._boost_all_stats), "batch.boost_all").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(bframe, command=self._max_all_mastery), "batch.max_mastery").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(bframe, command=self._set_all_exp99), "batch.exp99").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(bframe, command=self._refresh_all_actions), "batch.refresh_act").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(bframe, command=self._reset_peak_hp), "batch.reset_peak").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(bframe, command=self._restore_all_normal_stats), "batch.restore_normal").pack(side="left")
 
-        gold_frame = ttk.LabelFrame(tab_main, text="金钱编辑（军资金 / 所持金）")
+        gold_frame = self._bind_text(ttk.LabelFrame(tab_main), "gold.frame")
         gold_frame.pack(fill="x", **pad)
 
         gframe = ttk.Frame(gold_frame)
         gframe.pack(fill="x", padx=10, pady=6)
-        self.lbl_gold_cur = ttk.Label(gframe, text="当前金钱: - G", width=22)
+        self.lbl_gold_cur = ttk.Label(gframe, text=self._t("gold.cur_empty"), width=22)
         self.lbl_gold_cur.pack(side="left", padx=(0, 8))
         ent_gold = ttk.Entry(gframe, textvariable=self.var_gold_input, width=11, justify="right")
         ent_gold.pack(side="left")
         ent_gold.bind("<Return>", lambda _e: self._apply_custom_gold())
         ttk.Label(gframe, text="G").pack(side="left", padx=(2, 8))
-        ttk.Button(gframe, text="读取", command=self._fill_gold_from_current).pack(side="left", padx=(0, 4))
-        ttk.Button(gframe, text="设置", command=self._apply_custom_gold).pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(gframe, command=self._fill_gold_from_current), "gold.read").pack(side="left", padx=(0, 4))
+        self._bind_text(ttk.Button(gframe, command=self._apply_custom_gold), "gold.set").pack(side="left", padx=(0, 6))
         ttk.Button(gframe, text="+100000", command=lambda: self._add_gold(100000)).pack(side="left", padx=(0, 6))
-        ttk.Button(gframe, text="最大 (9999999)", command=lambda: self._set_gold(GOLD_MAX)).pack(side="left", padx=(0, 10))
-        ttk.Checkbutton(gframe, text="锁定金钱为 9999999", variable=self.var_lock_gold).pack(side="left")
+        self._bind_text(ttk.Button(gframe, command=lambda: self._set_gold(GOLD_MAX)), "gold.max").pack(side="left", padx=(0, 10))
+        self._bind_text(ttk.Checkbutton(gframe, variable=self.var_lock_gold), "gold.lock").pack(side="left")
 
-        date_frame = ttk.LabelFrame(tab_gmap, text="大地图日期控制（倒转 / 修改，建议先手动存档）")
+        date_frame = self._bind_text(ttk.LabelFrame(tab_gmap), "date.frame")
         date_frame.pack(fill="x", **pad)
 
-        self.lbl_gmap_date = ttk.Label(date_frame, text="当前日期: -   |   截止日期: -")
+        self.lbl_gmap_date = ttk.Label(date_frame, text=self._t("date.cur_empty"))
         self.lbl_gmap_date.pack(anchor="w", padx=10, pady=(4, 2))
 
         d_btns = ttk.Frame(date_frame)
         d_btns.pack(fill="x", padx=10, pady=2)
-        ttk.Button(d_btns, text="倒转 1 小时", command=lambda: self._shift_gmap_date(hours=-1)).pack(side="left", padx=(0, 6))
-        ttk.Button(d_btns, text="倒转 6 小时", command=lambda: self._shift_gmap_date(hours=-6)).pack(side="left", padx=(0, 6))
-        ttk.Button(d_btns, text="倒转 1 天", command=lambda: self._shift_gmap_date(days=-1)).pack(side="left", padx=(0, 6))
-        ttk.Button(d_btns, text="倒转 7 天", command=lambda: self._shift_gmap_date(days=-7)).pack(side="left", padx=(0, 6))
-        ttk.Button(d_btns, text="前进 1 天", command=lambda: self._shift_gmap_date(days=1)).pack(side="left")
+        self._bind_text(ttk.Button(d_btns, command=lambda: self._shift_gmap_date(hours=-1)), "date.rev_1h").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(d_btns, command=lambda: self._shift_gmap_date(hours=-6)), "date.rev_6h").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(d_btns, command=lambda: self._shift_gmap_date(days=-1)), "date.rev_1d").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(d_btns, command=lambda: self._shift_gmap_date(days=-7)), "date.rev_7d").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(d_btns, command=lambda: self._shift_gmap_date(days=1)), "date.fwd_1d").pack(side="left")
 
         d_custom = ttk.Frame(date_frame)
         d_custom.pack(fill="x", padx=10, pady=(2, 6))
-        for idx, (label, width) in enumerate((("年", 5), ("月", 3), ("日", 3), ("时", 3), ("分", 3), ("秒", 3))):
+        for idx, (label_key, width) in enumerate((("date.y", 5), ("date.m", 3), ("date.d", 3), ("date.h", 3), ("date.min", 3), ("date.s", 3))):
             ttk.Entry(d_custom, textvariable=self.date_vars[idx], width=width, justify="center").pack(side="left")
-            ttk.Label(d_custom, text=label).pack(side="left", padx=(2, 6))
-        ttk.Button(d_custom, text="读取当前", command=self._fill_date_inputs_from_current).pack(side="left", padx=(4, 6))
-        ttk.Button(d_custom, text="应用修改", command=self._apply_custom_gmap_date).pack(side="left")
+            self._bind_text(ttk.Label(d_custom), label_key).pack(side="left", padx=(2, 6))
+        self._bind_text(ttk.Button(d_custom, command=self._fill_date_inputs_from_current), "date.read_cur").pack(side="left", padx=(4, 6))
+        self._bind_text(ttk.Button(d_custom, command=self._apply_custom_gmap_date), "date.apply").pack(side="left")
 
-        spawn_frame = ttk.LabelFrame(tab_gmap, text="大地图生成遭遇战敌人 [需要Mod: GmapEnemySpawn]（无需重编游戏）")
+        spawn_frame = self._bind_text(ttk.LabelFrame(tab_gmap), "spawn.frame")
         spawn_frame.pack(fill="x", **pad)
 
         sframe = ttk.Frame(spawn_frame)
-        sframe.pack(fill="x", padx=10, pady=6)
-        ttk.Label(sframe, text="位置:").pack(side="left", padx=(0, 3))
-        cb_mode = ttk.Combobox(
+        sframe.pack(fill="x", padx=10, pady=(6, 2))
+        self._bind_text(ttk.Label(sframe), "spawn.pos").pack(side="left", padx=(0, 3))
+        self.cb_gmap_spawn_mode = ttk.Combobox(
             sframe,
             textvariable=self.var_gmap_spawn_mode,
-            values=("主角附近据点", "全图随机据点", "免费触发刃鸣"),
+            values=(self._t("spawn.mode_near"), self._t("spawn.mode_rand"), self._t("spawn.mode_res")),
             state="readonly",
-            width=11,
+            width=14,
         )
-        cb_mode.pack(side="left", padx=(0, 6))
-        ttk.Label(sframe, text="类型:").pack(side="left", padx=(0, 3))
-        cb_btype = ttk.Combobox(
+        self.cb_gmap_spawn_mode.pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Label(sframe), "spawn.type").pack(side="left", padx=(0, 3))
+        self.cb_gmap_spawn_btype = ttk.Combobox(
             sframe,
             textvariable=self.var_gmap_spawn_btype,
-            values=("棋盘地图战", "指示战(可跳过)"),
+            values=(self._t("spawn.btype_map"), self._t("spawn.btype_inst")),
             state="readonly",
-            width=12,
+            width=16,
         )
-        cb_btype.pack(side="left", padx=(0, 6))
-        ttk.Label(sframe, text="数量:").pack(side="left", padx=(0, 3))
+        self.cb_gmap_spawn_btype.pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Label(sframe), "spawn.count").pack(side="left", padx=(0, 3))
         ttk.Spinbox(
             sframe,
             from_=1,
@@ -1017,7 +1092,7 @@ class FEFWTrainerApp:
             textvariable=self.var_gmap_spawn_count,
             justify="center",
         ).pack(side="left", padx=(0, 6))
-        ttk.Label(sframe, text="等级(0=默认):").pack(side="left", padx=(0, 3))
+        self._bind_text(ttk.Label(sframe), "spawn.level").pack(side="left", padx=(0, 3))
         ttk.Spinbox(
             sframe,
             from_=0,
@@ -1026,58 +1101,77 @@ class FEFWTrainerApp:
             textvariable=self.var_gmap_spawn_level,
             justify="center",
         ).pack(side="left", padx=(0, 6))
-        ttk.Button(sframe, text="立即生成", command=self._trigger_gmap_enemy_spawn).pack(side="left", padx=(0, 6))
-        self.lbl_gmap_spawn_ctrl = ttk.Label(sframe, text="DLL 未连接", foreground="#666666")
+        self._bind_text(ttk.Button(sframe, command=self._trigger_gmap_enemy_spawn), "spawn.btn_spawn").pack(side="left", padx=(0, 6))
+        self.lbl_gmap_spawn_ctrl = ttk.Label(sframe, text=self._t("dll.disconnected"), foreground="#666666")
         self.lbl_gmap_spawn_ctrl.pack(side="right")
 
-        recall = ttk.LabelFrame(tab_gmap, text="鉴赏解锁（写入内存后在游戏中保存即可持久化）")
+        cframe = ttk.Frame(spawn_frame)
+        cframe.pack(fill="x", padx=10, pady=(2, 6))
+        self._bind_text(ttk.Label(cframe), "spawn.clear_count").pack(side="left", padx=(0, 3))
+        ttk.Spinbox(
+            cframe,
+            from_=1,
+            to=999,
+            width=4,
+            textvariable=self.var_gmap_clear_count,
+            justify="center",
+        ).pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(
+            cframe,
+            command=lambda: self._trigger_gmap_enemy_clear(all_encounters=False),
+        ), "spawn.btn_clear_n").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(
+            cframe,
+            command=lambda: self._trigger_gmap_enemy_clear(all_encounters=True),
+        ), "spawn.btn_clear_all").pack(side="left", padx=(0, 10))
+        self.lbl_gmap_encount_count = ttk.Label(cframe, text=self._t("spawn.cur_empty"), foreground="#555555")
+        self.lbl_gmap_encount_count.pack(side="left")
+
+        recall = self._bind_text(ttk.LabelFrame(tab_gmap), "recall.frame")
         recall.pack(fill="x", **pad)
 
         rframe = ttk.Frame(recall)
         rframe.pack(fill="x", padx=10, pady=6)
-        ttk.Button(
+        self._bind_text(ttk.Button(
             rframe,
-            text="解锁全部事件鉴赏",
-            command=lambda: self._unlock_recall_categories("事件鉴赏", RECALL_CATS_EVENT),
-        ).pack(side="left", padx=(0, 8))
-        ttk.Button(
+            command=lambda: self._unlock_recall_categories(self._t("recall.cat_event"), RECALL_CATS_EVENT),
+        ), "recall.unlock_event").pack(side="left", padx=(0, 8))
+        self._bind_text(ttk.Button(
             rframe,
-            text="解锁全部动画鉴赏",
-            command=lambda: self._unlock_recall_categories("动画鉴赏", RECALL_CATS_MOVIE),
-        ).pack(side="left", padx=(0, 8))
-        ttk.Button(
+            command=lambda: self._unlock_recall_categories(self._t("recall.cat_movie"), RECALL_CATS_MOVIE),
+        ), "recall.unlock_movie").pack(side="left", padx=(0, 8))
+        self._bind_text(ttk.Button(
             rframe,
-            text="解锁全部支援鉴赏",
-            command=lambda: self._unlock_recall_categories("支援鉴赏", RECALL_CATS_SUPPORT),
-        ).pack(side="left")
+            command=lambda: self._unlock_recall_categories(self._t("recall.cat_support"), RECALL_CATS_SUPPORT),
+        ), "recall.unlock_support").pack(side="left")
 
         rgender = ttk.Frame(recall)
         rgender.pack(fill="x", padx=10, pady=(0, 6))
-        ttk.Label(rgender, text="事件鉴赏主角性别 [需要Mod: EventGalleryControl]：").pack(side="left", padx=(0, 6))
-        ttk.Radiobutton(
-            rgender, text="跟随存档", variable=self.var_recall_gender, value=0,
+        self._bind_text(ttk.Label(rgender), "recall.gender_lbl").pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Radiobutton(
+            rgender, variable=self.var_recall_gender, value=0,
             command=self._sync_recall_ctrl
-        ).pack(side="left", padx=(0, 8))
-        ttk.Radiobutton(
-            rgender, text="强制男主", variable=self.var_recall_gender, value=1,
+        ), "recall.gender_save").pack(side="left", padx=(0, 8))
+        self._bind_text(ttk.Radiobutton(
+            rgender, variable=self.var_recall_gender, value=1,
             command=self._sync_recall_ctrl
-        ).pack(side="left", padx=(0, 8))
-        ttk.Radiobutton(
-            rgender, text="强制女主", variable=self.var_recall_gender, value=2,
+        ), "recall.gender_male").pack(side="left", padx=(0, 8))
+        self._bind_text(ttk.Radiobutton(
+            rgender, variable=self.var_recall_gender, value=2,
             command=self._sync_recall_ctrl
-        ).pack(side="left", padx=(0, 8))
-        ttk.Button(
-            rgender, text="第三部剧情细节 [需要Mod]...", command=self._open_part3_recall_window
-        ).pack(side="right")
-        self.lbl_recall_ctrl = ttk.Label(rgender, text="Hook 未连接", foreground="#666666")
+        ), "recall.gender_female").pack(side="left", padx=(0, 8))
+        self._bind_text(ttk.Button(
+            rgender, command=self._open_part3_recall_window
+        ), "recall.part3_btn").pack(side="right")
+        self.lbl_recall_ctrl = ttk.Label(rgender, text=self._t("hook.disconnected"), foreground="#666666")
         self.lbl_recall_ctrl.pack(side="left")
 
-        list_frame = ttk.LabelFrame(tab_main, text="单位监控（选中任意单位可查看/强化属性）")
+        list_frame = self._bind_text(ttk.LabelFrame(tab_main), "mon.frame")
         list_frame.pack(fill="both", expand=True, **pad)
 
         mon_bar = ttk.Frame(list_frame)
         mon_bar.pack(fill="x", padx=8, pady=(6, 0))
-        ttk.Label(mon_bar, text="角色名语言:").pack(side="left")
+        self._bind_text(ttk.Label(mon_bar), "mon.name_lang").pack(side="left")
         cb_name_lang = ttk.Combobox(
             mon_bar,
             textvariable=self.var_name_lang,
@@ -1088,31 +1182,36 @@ class FEFWTrainerApp:
         cb_name_lang.pack(side="left", padx=(6, 0))
         cb_name_lang.bind("<<ComboboxSelected>>", self._on_change_name_lang)
 
+        tree_wrap = ttk.Frame(list_frame)
+        tree_wrap.pack(fill="both", expand=True, padx=8, pady=(6, 4))
         cols = ("force", "name", "lv", "exp", "hp", "peak")
-        self.tree = ttk.Treeview(list_frame, columns=cols, show="headings", height=8)
-        self.tree.heading("force", text="阵营")
+        self.tree = ttk.Treeview(tree_wrap, columns=cols, show="headings", height=8)
+        self.tree.heading("force", text=self._t("mon.col_force"))
         self.tree.heading("name", text=self._name_col_heading())
         self.tree.heading("lv", text="Lv")
         self.tree.heading("exp", text="EXP")
-        self.tree.heading("hp", text="当前HP")
-        self.tree.heading("peak", text="锁定峰值")
+        self.tree.heading("hp", text=self._t("mon.col_hp"))
+        self.tree.heading("peak", text=self._t("mon.col_peak"))
         self.tree.column("force", width=85, anchor="center")
         self.tree.column("name", width=250, anchor="w")
         self.tree.column("lv", width=45, anchor="center")
         self.tree.column("exp", width=50, anchor="center")
         self.tree.column("hp", width=70, anchor="center")
         self.tree.column("peak", width=70, anchor="center")
-        self.tree.pack(fill="both", expand=True, padx=8, pady=(6, 4))
+        tree_sb = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=tree_sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        tree_sb.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", self._on_select_unit)
 
         detail = ttk.Frame(list_frame)
         detail.pack(fill="x", padx=8, pady=(0, 6))
-        self.lbl_detail = ttk.Label(detail, text="未选中单位（点击上方列表查看 9 项属性）")
+        self.lbl_detail = ttk.Label(detail, text=self._t("mon.detail_empty"))
         self.lbl_detail.pack(side="left", fill="x", expand=True)
-        ttk.Button(detail, text="选中单位属性+5", command=self._boost_selected_stats).pack(side="right", padx=(6, 0))
-        ttk.Button(detail, text="还原正常能力", command=self._restore_selected_normal_stats).pack(side="right", padx=(6, 0))
-        ttk.Button(detail, text="选中熟练度拉满", command=self._max_selected_mastery).pack(side="right", padx=(6, 0))
-        ttk.Button(detail, text="支援值编辑...", command=self._open_support_editor_window).pack(side="right")
+        self._bind_text(ttk.Button(detail, command=self._boost_selected_stats), "mon.boost_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail, command=self._restore_selected_normal_stats), "mon.restore_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail, command=self._max_selected_mastery), "mon.mastery_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail, command=self._open_support_editor_window), "mon.support_edit").pack(side="right")
 
         self.custom_encounter_panel = CustomEncounterPanel(
             self.tab_encounter,
@@ -1121,11 +1220,104 @@ class FEFWTrainerApp:
             lazy_load=True,
             show_attach_bar=False,
             lang_var=self.var_name_lang,
+            ui_lang_var=self.var_ui_lang,
         )
         self.custom_encounter_panel.pack(fill="both", expand=True, padx=4, pady=4)
 
+    def _create_scrollable_tab(self, title: str):
+        outer = ttk.Frame(self.notebook)
+        outer.grid_rowconfigure(0, weight=1)
+        outer.grid_columnconfigure(0, weight=1)
+
+        canvas = tk.Canvas(outer, highlightthickness=0, borderwidth=0)
+        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        hsb = ttk.Scrollbar(outer, orient="horizontal", command=canvas.xview)
+
+        def on_yscroll(first, last):
+            vsb.set(first, last)
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                vsb.grid_remove()
+            else:
+                vsb.grid()
+
+        def on_xscroll(first, last):
+            hsb.set(first, last)
+            if float(first) <= 0.0 and float(last) >= 1.0:
+                hsb.grid_remove()
+            else:
+                hsb.grid()
+
+        canvas.configure(yscrollcommand=on_yscroll, xscrollcommand=on_xscroll)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        vsb.grid_remove()
+        hsb.grid_remove()
+
+        inner = ttk.Frame(canvas)
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        last_size = [0, 0]
+
+        def sync_scroll(_event=None):
+            req_w = inner.winfo_reqwidth()
+            req_h = inner.winfo_reqheight()
+            cw = canvas.winfo_width()
+            ch = canvas.winfo_height()
+            target_w = max(req_w, cw) if cw > 1 else req_w
+            target_h = max(req_h, ch) if ch > 1 else req_h
+            if target_w != last_size[0] or target_h != last_size[1]:
+                last_size[0], last_size[1] = target_w, target_h
+                canvas.itemconfigure(win_id, width=target_w, height=target_h)
+                canvas.configure(scrollregion=(0, 0, target_w, target_h))
+
+        inner.bind("<Configure>", sync_scroll)
+        canvas.bind("<Configure>", sync_scroll)
+
+        self.notebook.add(outer, text=title)
+        self._tab_canvases[str(outer)] = canvas
+        return outer, inner, canvas
+
+    @staticmethod
+    def _mousewheel_steps(delta: int) -> int:
+        if delta == 0:
+            return 0
+        if abs(delta) >= 120:
+            return -int(delta / 120)
+        return -1 if delta > 0 else 1
+
+    def _active_tab_canvas(self, event):
+        if event.widget.winfo_toplevel() is not self.root:
+            return None
+        return self._tab_canvases.get(self.notebook.select())
+
+    def _on_root_mousewheel(self, event):
+        canvas = self._active_tab_canvas(event)
+        if canvas is None:
+            return
+        if isinstance(event.widget, (ttk.Treeview, tk.Listbox, tk.Text)):
+            first, last = event.widget.yview()
+            if not (float(first) <= 0.0 and float(last) >= 1.0):
+                return
+        first, last = canvas.yview()
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            return
+        step = self._mousewheel_steps(event.delta)
+        if step:
+            canvas.yview_scroll(step, "units")
+
+    def _on_root_shift_mousewheel(self, event):
+        canvas = self._active_tab_canvas(event)
+        if canvas is None:
+            return
+        first, last = canvas.xview()
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            return
+        step = self._mousewheel_steps(event.delta)
+        if step:
+            canvas.xview_scroll(step, "units")
+
     def _on_tab_changed(self, _event=None):
-        if self.notebook.select() == str(self.tab_encounter):
+        if self.notebook.select() == str(self.tab_encounter_outer):
             self.custom_encounter_panel.ensure_data_loaded()
 
     def _reset_peak_hp(self):
@@ -1159,11 +1351,11 @@ class FEFWTrainerApp:
     def _refresh_gmap_date_label(self):
         info = self._read_gmap_dates()
         if not info:
-            self.lbl_gmap_date.config(text="当前日期: -   |   截止日期: -")
+            self.lbl_gmap_date.config(text=self._t("date.cur_empty"))
             return
         _, _, cur, dl = info
         self.lbl_gmap_date.config(
-            text=f"当前日期: {self._format_gmap_date(cur)}   |   截止日期: {self._format_gmap_date(dl)}"
+            text=self._t("date.cur_val", cur=self._format_gmap_date(cur), dl=self._format_gmap_date(dl))
         )
         if not any(v.get().strip() for v in self.date_vars):
             for var, val in zip(self.date_vars, cur):
@@ -1172,12 +1364,12 @@ class FEFWTrainerApp:
     def _write_gmap_date(self, new_vals):
         info = self._read_gmap_dates()
         if not info:
-            messagebox.showwarning("提示", "未检测到运行中的 fefw.exe 或尚未加载大地图日期。")
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.no_proc_or_date"))
             return False
         p1, p2, _, _ = info
         raw = struct.pack("<6H", *new_vals)
         if not self.mem.write_bytes(p1 + OFF_GMAP_DATE_CUR, raw):
-            messagebox.showerror("错误", "写入当前日期失败。")
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.write_date_fail"))
             return False
         d2 = self.mem.read_bytes(p2 + OFF_GMAP_STATE_DATE, 12) if p2 else None
         if p2 and d2 and d2[:6] != b"\x00" * 6:
@@ -1194,20 +1386,20 @@ class FEFWTrainerApp:
     def _shift_gmap_date(self, hours: int = 0, days: int = 0):
         info = self._read_gmap_dates()
         if not info:
-            messagebox.showwarning("提示", "未检测到运行中的 fefw.exe 或尚未加载存档日期。")
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.no_proc_or_save_date"))
             return
         _, _, cur, _ = info
         try:
             dt = datetime(*cur) + timedelta(days=days, hours=hours)
         except ValueError as e:
-            messagebox.showerror("错误", f"当前日期格式无效，无法计算偏移：{e}")
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.invalid_cur_date", e=e))
             return
         self._write_gmap_date((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
 
     def _fill_date_inputs_from_current(self):
         info = self._read_gmap_dates()
         if not info:
-            messagebox.showwarning("提示", "未检测到运行中的 fefw.exe 或尚未加载存档日期。")
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.no_proc_or_save_date"))
             return
         _, _, cur, _ = info
         for var, val in zip(self.date_vars, cur):
@@ -1218,7 +1410,7 @@ class FEFWTrainerApp:
             vals = tuple(int(v.get().strip()) for v in self.date_vars)
             dt = datetime(*vals)
         except ValueError:
-            messagebox.showerror("错误", "请输入合法的年月日时分秒整数。")
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.invalid_date_nums"))
             return
         self._write_gmap_date((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
 
@@ -1260,17 +1452,17 @@ class FEFWTrainerApp:
 
     def _unlock_recall_categories(self, title: str, cats):
         if not self.mem.attach("fefw.exe"):
-            messagebox.showwarning("未连接", "未检测到 fefw.exe，请先启动游戏。")
+            messagebox.showwarning(self._t("dlg.not_connected"), self._t("msg.no_fefw"))
             return
         mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
         table = self.mem.read_u64(mgr + OFF_GMAP_PARAM_TABLE) if mgr else None
         hdr = self.mem.read_bytes(table + 0x08, 0x20) if table else None
         if not hdr:
-            messagebox.showwarning("未就绪", "变量表尚未加载，请先进入游戏加载存档后再试。")
+            messagebox.showwarning(self._t("dlg.not_ready"), self._t("msg.param_not_ready"))
             return
         buckets, bucket_count, _, size = struct.unpack("<QQQQ", hdr)
         if not buckets or not bucket_count or not size:
-            messagebox.showwarning("未就绪", "变量表为空，请先加载存档后再试。")
+            messagebox.showwarning(self._t("dlg.not_ready"), self._t("msg.param_empty"))
             return
 
         total_items = 0
@@ -1321,15 +1513,17 @@ class FEFWTrainerApp:
                     else:
                         already_unlocked += 1
 
-        msg = (
-            f"{title}处理完成（共 {total_items} 项）：\n"
-            f"- 本次新解锁：{newly_unlocked} 个标签\n"
-            f"- 原已解锁：{already_unlocked} 个标签"
+        msg = self._t(
+            "msg.recall_summary",
+            title=title,
+            total=total_items,
+            new=newly_unlocked,
+            old=already_unlocked,
         )
         if missing:
-            msg += f"\n- 未在变量表找到：{missing} 个"
-        msg += "\n\n提示：在游戏内保存一次存档即可持久生效。"
-        messagebox.showinfo("解锁完成", msg)
+            msg += self._t("msg.recall_missing", missing=missing)
+        msg += self._t("msg.recall_save_tip")
+        messagebox.showinfo(self._t("dlg.unlock_done"), msg)
 
     def _on_toggle_gmap_move(self):
         if not self.var_gmap_move_10.get() and self.mem.attach("fefw.exe"):
@@ -1606,44 +1800,61 @@ class FEFWTrainerApp:
     def _sync_gmap_enemy_spawn_status(self):
         addr = self._resolve_gmap_enemy_spawn_ctrl()
         if not addr:
-            self.lbl_gmap_spawn_ctrl.config(text="DLL 未连接(重启生效)", foreground="#666666")
+            self.lbl_gmap_spawn_ctrl.config(text=self._t("dll.disconnected_restart"), foreground="#666666")
+            self.lbl_gmap_encount_count.config(text=self._t("spawn.cur_empty"), foreground="#666666")
             return None
+        dll_ver = self.mem.read_u32(addr + 0x04) or 1
         raw = self.mem.read_bytes(addr + 0x1C, 12)
+        last_action = 0
+        encounter_count = None
+        if dll_ver >= 4:
+            ext = self.mem.read_bytes(addr + 0x34, 12)
+            if ext:
+                last_action, _total_cleared, encounter_count = struct.unpack("<3I", ext)
+                self.lbl_gmap_encount_count.config(
+                    text=self._t("spawn.cur_val", cnt=encounter_count),
+                    foreground="#333333",
+                )
+        else:
+            self.lbl_gmap_encount_count.config(text=self._t("spawn.need_dll_update"), foreground="#888888")
         if raw:
             last_status, last_spawned, total_spawned = struct.unpack("<3I", raw)
             if last_status == 1:
-                self.lbl_gmap_spawn_ctrl.config(
-                    text=f"已生成 +{last_spawned} (累计 {total_spawned})",
-                    foreground="#137333",
-                )
+                if last_action == 1:
+                    rem = encounter_count if encounter_count is not None else "-"
+                    self.lbl_gmap_spawn_ctrl.config(
+                        text=self._t("spawn.cleared_fmt", n=last_spawned, rem=rem),
+                        foreground="#137333",
+                    )
+                else:
+                    self.lbl_gmap_spawn_ctrl.config(
+                        text=self._t("spawn.spawned_fmt", n=last_spawned, tot=total_spawned),
+                        foreground="#137333",
+                    )
             elif last_status == 2:
-                self.lbl_gmap_spawn_ctrl.config(text="请先进入大地图", foreground="#b06000")
+                self.lbl_gmap_spawn_ctrl.config(text=self._t("spawn.enter_gmap"), foreground="#b06000")
             elif last_status == 3:
-                self.lbl_gmap_spawn_ctrl.config(text="当前无可刷怪据点", foreground="#b06000")
+                msg = self._t("spawn.no_clear_target" if last_action == 1 else "spawn.no_spawn_spot")
+                self.lbl_gmap_spawn_ctrl.config(text=msg, foreground="#b06000")
             else:
-                self.lbl_gmap_spawn_ctrl.config(text="DLL 已连接", foreground="#137333")
+                self.lbl_gmap_spawn_ctrl.config(text=self._t("dll.connected"), foreground="#137333")
         else:
-            self.lbl_gmap_spawn_ctrl.config(text="DLL 已连接", foreground="#137333")
+            self.lbl_gmap_spawn_ctrl.config(text=self._t("dll.connected"), foreground="#137333")
         return addr
 
     def _trigger_gmap_enemy_spawn(self):
         if not self.mem.attach("fefw.exe"):
-            messagebox.showwarning("未连接", "未检测到 fefw.exe，请先启动游戏。")
+            messagebox.showwarning(self._t("dlg.not_connected"), self._t("msg.no_fefw"))
             return
         addr = self._resolve_gmap_enemy_spawn_ctrl()
         if not addr:
             messagebox.showwarning(
-                "未加载 Hook DLL",
-                "未检测到 fefw_trainer_mods.dll。\n"
-                "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。\n\n"
-                "提示：如果不想现在重启游戏，可先勾选上方「大地图刃鸣无消耗 & 100%刷怪」，"
-                "在游戏大地图里无限免费使用刃鸣刷遭遇战。",
+                self._t("dlg.no_hook_dll"),
+                self._t("msg.missing_hook_dll_spawn"),
             )
             return
-        mode_map = {"主角附近据点": 0, "全图随机据点": 1, "免费触发刃鸣": 2}
-        btype_map = {"棋盘地图战": 0, "指示战(可跳过)": 1}
-        mode = mode_map.get(self.var_gmap_spawn_mode.get(), 0)
-        btype = btype_map.get(self.var_gmap_spawn_btype.get(), 0)
+        mode = max(0, self.cb_gmap_spawn_mode.current())
+        btype = max(0, self.cb_gmap_spawn_btype.current())
         try:
             count = max(1, min(20, int(self.var_gmap_spawn_count.get().strip() or "3")))
         except ValueError:
@@ -1661,10 +1872,43 @@ class FEFWTrainerApp:
             self.mem.write_u32(addr + 0x28, btype)
         if dll_ver >= 3:
             self.mem.write_u32(addr + 0x2C, level)
+        if dll_ver >= 4:
+            self.mem.write_u32(addr + 0x30, 0)
         self.mem.write_u32(addr + 0x0C, (cur_req + 1) & 0xFFFFFFFF)
         if dll_ver < 2 and before_cnt is not None:
             self.root.after(200, lambda bc=before_cnt, bt=btype: self._patch_new_troops_battle_type(bc, bt))
-        self.lbl_gmap_spawn_ctrl.config(text="正在生成...", foreground="#0b5394")
+        self.lbl_gmap_spawn_ctrl.config(text=self._t("spawn.spawning"), foreground="#0b5394")
+
+    def _trigger_gmap_enemy_clear(self, all_encounters=False):
+        if not self.mem.attach("fefw.exe"):
+            messagebox.showwarning(self._t("dlg.not_connected"), self._t("msg.no_fefw"))
+            return
+        addr = self._resolve_gmap_enemy_spawn_ctrl()
+        if not addr:
+            messagebox.showwarning(
+                self._t("dlg.no_hook_dll"),
+                self._t("msg.missing_hook_dll"),
+            )
+            return
+        dll_ver = self.mem.read_u32(addr + 0x04) or 1
+        if dll_ver < 4:
+            messagebox.showwarning(
+                self._t("dlg.dll_too_old"),
+                self._t("msg.dll_old_clear"),
+            )
+            return
+        if all_encounters:
+            count = 9999
+        else:
+            try:
+                count = max(1, min(999, int(self.var_gmap_clear_count.get().strip() or "3")))
+            except ValueError:
+                count = 3
+        cur_req = self.mem.read_u32(addr + 0x0C) or 0
+        self.mem.write_u32(addr + 0x18, count)
+        self.mem.write_u32(addr + 0x30, 1)
+        self.mem.write_u32(addr + 0x0C, (cur_req + 1) & 0xFFFFFFFF)
+        self.lbl_gmap_spawn_ctrl.config(text=self._t("spawn.clearing"), foreground="#0b5394")
 
     def _get_gmap_troop_count(self):
         mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_TROOP_MGR)
@@ -1731,12 +1975,12 @@ class FEFWTrainerApp:
     def _set_gold(self, value: int, silent: bool = False) -> bool:
         if not self.mem.pid:
             if not silent:
-                messagebox.showwarning("提示", "游戏进程未连接。")
+                messagebox.showwarning(self._t("dlg.notice"), self._t("msg.proc_disconnected"))
             return False
         mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
         if not mgr:
             if not silent:
-                messagebox.showwarning("提示", "尚未读取到全局数据，请先加载存档。")
+                messagebox.showwarning(self._t("dlg.notice"), self._t("msg.global_not_loaded"))
             return False
         clamped = max(0, min(GOLD_MAX, int(value)))
         ok = self.mem.write_u32(mgr + OFF_GOLD_VAL, clamped)
@@ -1745,20 +1989,20 @@ class FEFWTrainerApp:
             if not silent:
                 self.var_gold_input.set(str(clamped))
         elif not silent:
-            messagebox.showerror("错误", "写入金钱失败。")
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.write_gold_fail"))
         return ok
 
     def _refresh_gold_label(self):
         val = self._get_gold()
         if val is None:
-            self.lbl_gold_cur.config(text="当前金钱: - G")
+            self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
         else:
-            self.lbl_gold_cur.config(text=f"当前金钱: {val:,} G")
+            self.lbl_gold_cur.config(text=self._t("gold.cur_val", val=val))
 
     def _fill_gold_from_current(self):
         val = self._get_gold()
         if val is None:
-            messagebox.showwarning("提示", "当前未连接到存档或读取金钱失败。")
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_gold_fail"))
             return
         self.var_gold_input.set(str(val))
 
@@ -1767,14 +2011,14 @@ class FEFWTrainerApp:
         try:
             val = int(raw)
         except ValueError:
-            messagebox.showerror("错误", f"无效的金钱数值: {raw}")
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.invalid_gold", raw=raw))
             return
         self._set_gold(val)
 
     def _add_gold(self, delta: int):
         cur = self._get_gold()
         if cur is None:
-            messagebox.showwarning("提示", "当前未连接到存档或读取金钱失败。")
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_gold_fail"))
             return
         self._set_gold(cur + delta)
 
@@ -1818,9 +2062,8 @@ class FEFWTrainerApp:
         addr = self._resolve_gmap_no_encount_ctrl()
         if not addr and self.var_gmap_no_encount.get():
             messagebox.showwarning(
-                "未加载 Hook DLL",
-                "未检测到 fefw_trainer_mods.dll。\n"
-                "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。",
+                self._t("dlg.no_hook_dll"),
+                self._t("msg.missing_hook_dll"),
             )
             return
         self._apply_gmap_no_encount()
@@ -1871,9 +2114,9 @@ class FEFWTrainerApp:
     def _sync_exp_mastery_ctrl(self):
         addr = self._resolve_exp_mastery_ctrl()
         if not addr:
-            self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
+            self.lbl_mult_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
             return False
-        self.lbl_mult_ctrl.config(text="Hook 已连接", foreground="#137333")
+        self.lbl_mult_ctrl.config(text=self._t("hook.connected"), foreground="#137333")
         want = (
             self._parse_mult(self.var_exp_mult),
             self._parse_mult(self.var_class_mult),
@@ -1893,9 +2136,8 @@ class FEFWTrainerApp:
                 for v in (self.var_exp_mult, self.var_class_mult, self.var_weapon_mult)
             ):
                 messagebox.showwarning(
-                    "未加载 Hook DLL",
-                    "未检测到 fefw_trainer_mods.dll。\n"
-                    "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。",
+                    self._t("dlg.no_hook_dll"),
+                    self._t("msg.missing_hook_dll"),
                 )
 
     def _reset_mults(self):
@@ -1942,9 +2184,9 @@ class FEFWTrainerApp:
     def _sync_level_up_ctrl(self):
         addr = self._resolve_level_up_ctrl()
         if not addr:
-            self.lbl_levelup_ctrl.config(text="Hook 未连接", foreground="#666666")
+            self.lbl_levelup_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
             return False
-        self.lbl_levelup_ctrl.config(text="Hook 已连接", foreground="#137333")
+        self.lbl_levelup_ctrl.config(text=self._t("hook.connected"), foreground="#137333")
         min_gains = (
             self._parse_int_clamped(self.var_levelup_min_gains, 4, 1, 9)
             if self.var_levelup_auto.get()
@@ -1962,9 +2204,8 @@ class FEFWTrainerApp:
             return
         if not self._sync_level_up_ctrl() and self.var_levelup_auto.get():
             messagebox.showwarning(
-                "未加载 Mod DLL",
-                "未检测到 fefw_trainer_mods.dll（缺少 g_level_up_ctrl）。\n"
-                "请确认已启用 FefwTrainerMods 并在 EmblemWeave 中重新 Build 游戏。",
+                self._t("dlg.no_mod_dll"),
+                self._t("msg.missing_lu_dll"),
             )
 
     def _freeze_gmap_turn(self):
@@ -2005,7 +2246,7 @@ class FEFWTrainerApp:
                 if flags & 0x01000001:
                     self.mem.write_bytes(unit + OFF_UNIT_FLAGS, struct.pack("<I", flags & ~0x01000001))
                     n += 1
-        messagebox.showinfo("完成", f"已刷新 {n} 名我方出战角色的行动状态。")
+        messagebox.showinfo(self._t("dlg.done"), self._t("msg.refreshed_actions", n=n))
 
     def _get_units_base(self):
         if not self.mem.attach("fefw.exe"):
@@ -2131,16 +2372,15 @@ class FEFWTrainerApp:
             if kind in (FORCE_PLAYER, FORCE_RESERVE):
                 if self._boost_unit_stats(unit, 10):
                     n += 1
-        messagebox.showinfo("完成", f"已为 {n} 名我方角色全属性 +10（上限 99）。")
+        messagebox.showinfo(self._t("dlg.done"), self._t("msg.boosted_all", n=n))
 
     def _restore_all_normal_stats(self):
         units = self._get_units_base()
         if not units:
             return
         if not messagebox.askyesno(
-            "确认还原",
-            "将按各角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，"
-            "清除金手指和加点道具的额外属性。\n\n确定要还原所有我方角色吗？",
+            self._t("dlg.confirm_restore"),
+            self._t("msg.confirm_restore_all"),
         ):
             return
         n = 0
@@ -2149,7 +2389,7 @@ class FEFWTrainerApp:
                 if self._restore_unit_normal_stats(unit):
                     n += 1
         self._on_select_unit()
-        messagebox.showinfo("完成", f"已将 {n} 名我方角色还原为当前等级的正常期望能力。")
+        messagebox.showinfo(self._t("dlg.done"), self._t("msg.restored_all", n=n))
 
     def _max_all_mastery(self):
         units = self._get_units_base()
@@ -2160,7 +2400,7 @@ class FEFWTrainerApp:
             if kind in (FORCE_PLAYER, FORCE_RESERVE):
                 if self._max_unit_mastery(unit):
                     n += 1
-        messagebox.showinfo("完成", f"已将 {n} 名我方角色的武器/魔法/兵种熟练度拉满（2560）。")
+        messagebox.showinfo(self._t("dlg.done"), self._t("msg.maxed_mastery", n=n))
 
     def _set_all_exp99(self):
         units = self._get_units_base()
@@ -2173,7 +2413,7 @@ class FEFWTrainerApp:
                 if 1 <= lv < 99:
                     if self.mem.write_u32(unit + OFF_UNIT_EXP, lv * 100 - 1):
                         n += 1
-        messagebox.showinfo("完成", f"已将 {n} 名我方角色 EXP 设为 99。")
+        messagebox.showinfo(self._t("dlg.done"), self._t("msg.set_exp99", n=n))
 
     def _selected_unit_addr(self):
         sel = self.tree.selection()
@@ -2193,7 +2433,8 @@ class FEFWTrainerApp:
         if not raw:
             return
         vals = struct.unpack("<9h", raw)
-        text = "  ".join(f"{name}:{val}" for name, val in zip(STAT_NAMES, vals))
+        stat_names = STAT_NAMES_I18N.get(self._ui_lang(), STAT_NAMES_I18N["en"])
+        text = "  ".join(f"{name}:{val}" for name, val in zip(stat_names, vals))
         self.lbl_detail.config(text=text)
         if self._support_on_unit_change is not None:
             self._support_on_unit_change(unit)
@@ -2208,14 +2449,13 @@ class FEFWTrainerApp:
         if not unit:
             return
         if not messagebox.askyesno(
-            "确认还原",
-            "将按该角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，"
-            "清除金手指和加点道具的额外属性。\n\n确定要还原吗？",
+            self._t("dlg.confirm_restore"),
+            self._t("msg.confirm_restore_one"),
         ):
             return
         if self._restore_unit_normal_stats(unit):
             self._on_select_unit()
-            messagebox.showinfo("完成", "已将该角色还原为当前等级的正常期望能力。")
+            messagebox.showinfo(self._t("dlg.done"), self._t("msg.restored_one"))
 
     def _max_selected_mastery(self):
         unit = self._selected_unit_addr()
@@ -2223,10 +2463,10 @@ class FEFWTrainerApp:
             self._max_unit_mastery(unit)
 
     def _current_name_lang(self) -> str:
-        return self.name_lang_labels.get(self.var_name_lang.get(), "zh")
+        return self.name_lang_labels.get(self.var_name_lang.get(), "en")
 
     def _name_col_heading(self) -> str:
-        return {"zh": "角色名", "en": "Name", "ja": "名前"}.get(self._current_name_lang(), "角色名")
+        return self._t("mon.col_name")
 
     def _on_change_name_lang(self, _event=None):
         self.tree.heading("name", text=self._name_col_heading())
@@ -2368,7 +2608,7 @@ class FEFWTrainerApp:
     def _sync_recall_ctrl(self):
         addr = self._resolve_recall_ctrl()
         if not addr:
-            self.lbl_recall_ctrl.config(text="未加载 Hook DLL（需在启动器启用并 Build）", foreground="#b00020")
+            self.lbl_recall_ctrl.config(text=self._t("recall.no_dll"), foreground="#b00020")
             return
         want = int(self.var_recall_gender.get())
         cur = self.mem.read_u32(addr + 0x0C)
@@ -2387,11 +2627,11 @@ class FEFWTrainerApp:
 
         in_recall = self.mem.read_u32(addr + 0x10) or 0
         ov_cnt = len(self.recall_flag_overrides)
-        suffix = f" | 覆盖{ov_cnt}项" if ov_cnt else ""
+        suffix = self._t("recall.ov_suffix", cnt=ov_cnt) if ov_cnt else ""
         if in_recall:
-            self.lbl_recall_ctrl.config(text=f"Hook 已生效（回放中{suffix}）", foreground="#137333")
+            self.lbl_recall_ctrl.config(text=self._t("recall.active", suffix=suffix), foreground="#137333")
         else:
-            self.lbl_recall_ctrl.config(text=f"Hook 已就绪（待机{suffix}）", foreground="#0b5394")
+            self.lbl_recall_ctrl.config(text=self._t("recall.ready", suffix=suffix), foreground="#0b5394")
 
     def _open_part3_recall_window(self):
         if self.part3_win and self.part3_win.winfo_exists():
@@ -2401,11 +2641,11 @@ class FEFWTrainerApp:
             self.part3_events_cache = load_part3_recall_events()
         events = self.part3_events_cache
         if not events:
-            messagebox.showwarning("未找到数据", "未能读取 GameData/Recall.bin，请确认 romfs 路径。")
+            messagebox.showwarning(self._t("dlg.no_data"), self._t("p3.no_recall_bin"))
             return
 
         win = tk.Toplevel(self.root)
-        win.title("第三部事件鉴赏细节控制")
+        win.title(self._t("p3.title"))
         win.geometry("760x540")
         win.resizable(True, True)
         self.part3_win = win
@@ -2425,7 +2665,7 @@ class FEFWTrainerApp:
         lb = tk.Listbox(left, exportselection=False)
         lb.pack(fill="both", expand=True)
 
-        lbl_ev = ttk.Label(right, text="请选择左侧第三部事件", font=("Microsoft YaHei UI", 10, "bold"))
+        lbl_ev = ttk.Label(right, text=self._t("p3.select_left"), font=("Microsoft YaHei UI", 10, "bold"))
         lbl_ev.pack(anchor="w", pady=(0, 6))
 
         canvas = tk.Canvas(right, highlightthickness=0)
@@ -2476,7 +2716,7 @@ class FEFWTrainerApp:
             flag_vars.clear()
             flags = ev["flags"]
             if not flags:
-                ttk.Label(flags_frame, text="该条目没有可切换的保存/条件旗标。").pack(anchor="w", padx=6, pady=6)
+                ttk.Label(flags_frame, text=self._t("p3.no_flags")).pack(anchor="w", padx=6, pady=6)
                 return
             for r, fname in enumerate(flags):
                 cur_val = self.recall_flag_overrides.get(fname, -1)
@@ -2484,10 +2724,10 @@ class FEFWTrainerApp:
                 flag_vars[fname] = v
                 row = ttk.Frame(flags_frame)
                 row.pack(fill="x", pady=2, padx=4)
-                ttk.Label(row, text=format_recall_flag_cn(fname), width=36, anchor="w").pack(side="left")
-                ttk.Radiobutton(row, text="默认", variable=v, value=-1, command=apply_and_sync).pack(side="left", padx=2)
-                ttk.Radiobutton(row, text="开启", variable=v, value=1, command=apply_and_sync).pack(side="left", padx=2)
-                ttk.Radiobutton(row, text="关闭", variable=v, value=0, command=apply_and_sync).pack(side="left", padx=2)
+                ttk.Label(row, text=format_recall_flag(fname, self._ui_lang()), width=36, anchor="w").pack(side="left")
+                ttk.Radiobutton(row, text=self._t("p3.flag_default"), variable=v, value=-1, command=apply_and_sync).pack(side="left", padx=2)
+                ttk.Radiobutton(row, text=self._t("p3.flag_on"), variable=v, value=1, command=apply_and_sync).pack(side="left", padx=2)
+                ttk.Radiobutton(row, text=self._t("p3.flag_off"), variable=v, value=0, command=apply_and_sync).pack(side="left", padx=2)
 
         def set_current_all(val: int):
             for fname, v in flag_vars.items():
@@ -2501,9 +2741,9 @@ class FEFWTrainerApp:
             self._sync_recall_ctrl()
         self._apply_gmap_no_encount()
 
-        ttk.Button(btn_bar, text="本页全开启", command=lambda: set_current_all(1)).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_bar, text="本页全默认", command=lambda: set_current_all(-1)).pack(side="left", padx=(0, 6))
-        ttk.Button(btn_bar, text="清空全部覆盖", command=clear_all_overrides).pack(side="right")
+        ttk.Button(btn_bar, text=self._t("p3.all_on"), command=lambda: set_current_all(1)).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_bar, text=self._t("p3.all_default"), command=lambda: set_current_all(-1)).pack(side="left", padx=(0, 6))
+        ttk.Button(btn_bar, text=self._t("p3.clear_all"), command=clear_all_overrides).pack(side="right")
 
         var_search.trace_add("write", refresh_list)
         lb.bind("<<ListboxSelect>>", render_event)
@@ -2546,13 +2786,13 @@ class FEFWTrainerApp:
         if not units:
             return ptr_map, pid_map
         force_labels = {
-            FORCE_PLAYER: "我方(出战)",
-            FORCE_RESERVE: "我方(营地)",
-            FORCE_ALLY: "友军",
-            FORCE_ENEMY: "敌方",
+            FORCE_PLAYER: self._t("force.player"),
+            FORCE_RESERVE: self._t("force.reserve"),
+            FORCE_ALLY: self._t("force.ally"),
+            FORCE_ENEMY: self._t("force.enemy"),
         }
         for _i, _u, person, kind, _block in self._iter_valid_units(units):
-            label = force_labels.get(kind, "其他")
+            label = force_labels.get(kind, self._t("force.other"))
             ptrs, pids = self._get_person_match_keys(person)
             for p in ptrs:
                 ptr_map.setdefault(p, (kind, label))
@@ -2562,23 +2802,23 @@ class FEFWTrainerApp:
 
     def _read_unit_support_entries(self, unit_addr: int):
         if not unit_addr:
-            return [], "未选中单位"
+            return [], self._t("sup.err_no_unit")
         person_ptr = self.mem.read_u64(unit_addr + OFF_UNIT_PERSON)
         if not person_ptr:
-            return [], "该单位无角色数据"
+            return [], self._t("sup.err_no_person")
         impl = self._get_reliance_impl()
         if not impl:
-            return [], "未读取到支援数据（请先加载存档进入游戏）"
+            return [], self._t("sup.err_no_data")
         begin = self.mem.read_u64(impl + OFF_RELIANCE_DATA_BEGIN)
         end = self.mem.read_u64(impl + OFF_RELIANCE_DATA_END)
         if not begin or not end or end <= begin:
-            return [], "当前支援表为空"
+            return [], self._t("sup.err_empty")
         total_bytes = end - begin
         if total_bytes > 0x200000 or total_bytes % RELIANCE_DATA_STRIDE != 0:
-            return [], f"支援表大小异常 ({total_bytes:#x})"
+            return [], self._t("sup.err_bad_size", size=f"{total_bytes:#x}")
         raw = self.mem.read_bytes(begin, total_bytes)
         if not raw:
-            return [], "读取支援表内存失败"
+            return [], self._t("sup.err_read_fail")
 
         sel_ptrs, sel_pids = self._get_person_match_keys(person_ptr)
         ptr_map, pid_map = self._collect_unit_force_map()
@@ -2608,7 +2848,7 @@ class FEFWTrainerApp:
 
             force_info = ptr_map.get(partner_ptr) or pid_map.get(partner_norm)
             kind = force_info[0] if force_info else -1
-            status_label = force_info[1] if force_info else "未在队"
+            status_label = force_info[1] if force_info else self._t("sup.not_in_party")
 
             entries.append(
                 {
@@ -2643,11 +2883,11 @@ class FEFWTrainerApp:
                 self._support_on_unit_change(unit, force=True)
             return
         if not unit:
-            messagebox.showinfo("提示", "请先在上方单位列表中选择一个同伴。")
+            messagebox.showinfo(self._t("dlg.notice"), self._t("sup.select_unit_first"))
             return
 
         win = tk.Toplevel(self.root)
-        win.title("支援值编辑（单个 / 批量）")
+        win.title(self._t("sup.title"))
         win.geometry("760x560")
         win.minsize(660, 460)
         win.resizable(True, True)
@@ -2663,38 +2903,42 @@ class FEFWTrainerApp:
         var_only_party = tk.BooleanVar(value=False)
         var_search = tk.StringVar()
         var_score = tk.StringVar(value="3200")
+        lang = self._ui_lang()
+        aff_map = RELIANCE_AFFINITY_I18N.get(lang, RELIANCE_AFFINITY_I18N["en"])
+        rank_map = RELIANCE_RANK_I18N.get(lang, RELIANCE_RANK_I18N["en"])
+        no_change_lbl = self._t("sup.no_change")
         rank_options = {
-            "不修改": None,
-            "无 (1)": 1,
-            "C (2)": 2,
-            "B (3)": 3,
-            "A (4)": 4,
-            "S (5)": 5,
+            no_change_lbl: None,
+            rank_map[1]: 1,
+            rank_map[2]: 2,
+            rank_map[3]: 3,
+            rank_map[4]: 4,
+            rank_map[5]: 5,
         }
-        var_rank = tk.StringVar(value="不修改")
+        var_rank = tk.StringVar(value=no_change_lbl)
 
         top_bar = ttk.Frame(win)
         top_bar.pack(fill="x", padx=10, pady=(10, 4))
-        lbl_unit = ttk.Label(top_bar, text="当前同伴: -", font=("Microsoft YaHei UI", 10, "bold"))
+        lbl_unit = ttk.Label(top_bar, text=self._t("sup.cur_unit_empty"), font=("Microsoft YaHei UI", 10, "bold"))
         lbl_unit.pack(side="left")
-        ttk.Checkbutton(top_bar, text="跟随主界面选中单位", variable=var_follow).pack(side="right")
+        ttk.Checkbutton(top_bar, text=self._t("sup.follow_main"), variable=var_follow).pack(side="right")
 
         filter_bar = ttk.Frame(win)
         filter_bar.pack(fill="x", padx=10, pady=(0, 6))
-        ttk.Label(filter_bar, text="搜索对方同伴:").pack(side="left")
+        ttk.Label(filter_bar, text=self._t("sup.search_partner")).pack(side="left")
         ttk.Entry(filter_bar, textvariable=var_search, width=20).pack(side="left", padx=(4, 12))
-        ttk.Checkbutton(filter_bar, text="仅显示当前在队同伴", variable=var_only_party).pack(side="left")
-        ttk.Button(filter_bar, text="刷新", command=lambda: reload_entries()).pack(side="right")
+        ttk.Checkbutton(filter_bar, text=self._t("sup.only_party"), variable=var_only_party).pack(side="left")
+        ttk.Button(filter_bar, text=self._t("sup.refresh"), command=lambda: reload_entries()).pack(side="right")
 
         cols = ("partner", "status", "affinity", "rank", "score")
         tree_frame = ttk.Frame(win)
         tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 6))
         stree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="extended")
-        stree.heading("partner", text="对方同伴")
-        stree.heading("status", text="状态")
-        stree.heading("affinity", text="相性")
-        stree.heading("rank", text="支援等级")
-        stree.heading("score", text="当前支援值")
+        stree.heading("partner", text=self._t("sup.col_partner"))
+        stree.heading("status", text=self._t("sup.col_status"))
+        stree.heading("affinity", text=self._t("sup.col_affinity"))
+        stree.heading("rank", text=self._t("sup.col_rank"))
+        stree.heading("score", text=self._t("sup.col_score"))
         stree.column("partner", width=220, anchor="w")
         stree.column("status", width=100, anchor="center")
         stree.column("affinity", width=80, anchor="center")
@@ -2705,15 +2949,15 @@ class FEFWTrainerApp:
         stree.pack(side="left", fill="both", expand=True)
         ysb.pack(side="right", fill="y")
 
-        edit_box = ttk.LabelFrame(win, text="设置支援值（支持单选、Ctrl/Shift多选、或批量设置全部）")
+        edit_box = ttk.LabelFrame(win, text=self._t("sup.edit_box"))
         edit_box.pack(fill="x", padx=10, pady=(0, 6))
 
         row1 = ttk.Frame(edit_box)
         row1.pack(fill="x", padx=8, pady=(6, 4))
-        ttk.Label(row1, text="支援值 (0~65535):").pack(side="left")
+        ttk.Label(row1, text=self._t("sup.score_lbl")).pack(side="left")
         ent_score = ttk.Entry(row1, textvariable=var_score, width=10, justify="right")
         ent_score.pack(side="left", padx=(4, 12))
-        ttk.Label(row1, text="支援等级:").pack(side="left")
+        ttk.Label(row1, text=self._t("sup.rank_lbl")).pack(side="left")
         ttk.Combobox(
             row1,
             textvariable=var_rank,
@@ -2721,21 +2965,21 @@ class FEFWTrainerApp:
             state="readonly",
             width=10,
         ).pack(side="left", padx=(4, 12))
-        ttk.Button(row1, text="设置选中", command=lambda: apply_to_selected()).pack(side="left", padx=(0, 6))
-        ttk.Button(row1, text="批量设置全部", command=lambda: apply_to_all()).pack(side="left")
+        ttk.Button(row1, text=self._t("sup.apply_sel"), command=lambda: apply_to_selected()).pack(side="left", padx=(0, 6))
+        ttk.Button(row1, text=self._t("sup.apply_all"), command=lambda: apply_to_all()).pack(side="left")
 
         row2 = ttk.Frame(edit_box)
         row2.pack(fill="x", padx=8, pady=(0, 6))
-        ttk.Label(row2, text="快捷操作(选中):").pack(side="left", padx=(0, 6))
-        ttk.Button(row2, text="清零 (0)", command=lambda: apply_preset(0, 1)).pack(side="left", padx=(0, 4))
+        ttk.Label(row2, text=self._t("sup.quick_lbl")).pack(side="left", padx=(0, 6))
+        ttk.Button(row2, text=self._t("sup.clear_zero"), command=lambda: apply_preset(0, 1)).pack(side="left", padx=(0, 4))
         ttk.Button(row2, text="C (400)", command=lambda: apply_preset(400, 2)).pack(side="left", padx=(0, 4))
         ttk.Button(row2, text="B (1400)", command=lambda: apply_preset(1400, 3)).pack(side="left", padx=(0, 4))
         ttk.Button(row2, text="A (2400)", command=lambda: apply_preset(2400, 4)).pack(side="left", padx=(0, 4))
         ttk.Button(row2, text="S (3200)", command=lambda: apply_preset(3200, 5)).pack(side="left", padx=(0, 12))
-        ttk.Button(row2, text="全选列表", command=lambda: stree.selection_set(stree.get_children())).pack(side="right")
-        ttk.Button(row2, text="取消选择", command=lambda: stree.selection_remove(*stree.selection())).pack(side="right", padx=(0, 6))
+        ttk.Button(row2, text=self._t("sup.sel_all"), command=lambda: stree.selection_set(stree.get_children())).pack(side="right")
+        ttk.Button(row2, text=self._t("sup.desel"), command=lambda: stree.selection_remove(*stree.selection())).pack(side="right", padx=(0, 6))
 
-        lbl_status = ttk.Label(win, text="提示: 单击选择单个同伴，Ctrl/Shift 多选，双击可读取该行支援值。", foreground="#555555")
+        lbl_status = ttk.Label(win, text=self._t("sup.tip_default"), foreground="#555555")
         lbl_status.pack(anchor="w", padx=10, pady=(0, 8))
 
         def refresh_table():
@@ -2757,8 +3001,8 @@ class FEFWTrainerApp:
             state["visible_entries"] = visible
             to_select = []
             for idx, e in enumerate(visible):
-                aff_str = RELIANCE_AFFINITY_NAMES.get(e["affinity"], str(e["affinity"]))
-                rank_str = RELIANCE_RANK_NAMES.get(e["rank"], str(e["rank"]))
+                aff_str = aff_map.get(e["affinity"], str(e["affinity"]))
+                rank_str = rank_map.get(e["rank"], str(e["rank"]))
                 iid = str(idx)
                 stree.insert("", "end", iid=iid, values=(e["partner_name"], e["status"], aff_str, rank_str, e["score"]))
                 if e["addr"] in selected_addrs:
@@ -2771,14 +3015,14 @@ class FEFWTrainerApp:
             person_ptr = self.mem.read_u64(u + OFF_UNIT_PERSON) if u else 0
             uname = self._get_person_name(person_ptr) if person_ptr else "-"
             upid = self._get_person_raw_pid(person_ptr) if person_ptr else ""
-            lbl_unit.config(text=f"当前同伴: {uname}" + (f" ({upid})" if upid else ""))
+            lbl_unit.config(text=self._t("sup.cur_unit_val", name=uname) + (f" ({upid})" if upid else ""))
             entries, err = self._read_unit_support_entries(u)
             state["all_entries"] = entries
             refresh_table()
             if err:
                 lbl_status.config(text=err, foreground="#b00020")
             else:
-                lbl_status.config(text=f"共读取到 {len(entries)} 条支援关系（当前显示 {len(state['visible_entries'])} 条）。", foreground="#555555")
+                lbl_status.config(text=self._t("sup.loaded_cnt", total=len(entries), vis=len(state["visible_entries"])), foreground="#555555")
 
         def parse_inputs():
             try:
@@ -2786,26 +3030,26 @@ class FEFWTrainerApp:
                 if not (0 <= val <= 65535):
                     raise ValueError
             except ValueError:
-                messagebox.showwarning("输入无效", "请输入 0 到 65535 之间的整数作为支援值。", parent=win)
+                messagebox.showwarning(self._t("dlg.invalid_input"), self._t("sup.invalid_score"), parent=win)
                 return None, None
             return val, rank_options.get(var_rank.get())
 
         def apply_entries(entries, score: int, rank: int | None):
             if not entries:
-                messagebox.showinfo("提示", "没有可修改的同伴条目。", parent=win)
+                messagebox.showinfo(self._t("dlg.notice"), self._t("sup.no_entries"), parent=win)
                 return
             ok_cnt = 0
             for e in entries:
                 if self._write_support_entry(e["addr"], score, rank):
                     ok_cnt += 1
             reload_entries()
-            rank_msg = f"，等级={rank}" if rank is not None else ""
-            lbl_status.config(text=f"已成功更新 {ok_cnt} 名同伴的支援值 (支援值={score}{rank_msg})。", foreground="#1b5e20")
+            rank_msg = self._t("sup.rank_msg", rank=rank) if rank is not None else ""
+            lbl_status.config(text=self._t("sup.updated_cnt", cnt=ok_cnt, score=score, rank_msg=rank_msg), foreground="#1b5e20")
 
         def apply_to_selected():
             sel = stree.selection()
             if not sel:
-                messagebox.showinfo("提示", "请先在列表中选择至少一个同伴，或点击「批量设置全部」。", parent=win)
+                messagebox.showinfo(self._t("dlg.notice"), self._t("sup.select_or_all"), parent=win)
                 return
             score, rank = parse_inputs()
             if score is None:
@@ -2822,7 +3066,7 @@ class FEFWTrainerApp:
         def apply_preset(score: int, rank: int | None):
             sel = stree.selection()
             if not sel:
-                messagebox.showinfo("提示", "请先在列表中选择至少一个同伴。", parent=win)
+                messagebox.showinfo(self._t("dlg.notice"), self._t("sup.select_one"), parent=win)
                 return
             var_score.set(str(score))
             if rank is not None:
@@ -2878,14 +3122,15 @@ class FEFWTrainerApp:
             self.exp_mastery_ctrl_pid = None
             self.level_up_ctrl_addr = None
             self.level_up_ctrl_pid = None
-            self.lbl_status.config(text="未检测到 fefw.exe（请先启动游戏）", foreground="#b00020")
-            self.lbl_counts.config(text="我方(出战): -   我方(营地): -   敌方: -   友军: -")
-            self.lbl_gold_cur.config(text="当前金钱: - G")
-            self.lbl_gmap_date.config(text="当前日期: -   |   截止日期: -")
-            self.lbl_recall_ctrl.config(text="Hook 未连接", foreground="#666666")
-            self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
-            self.lbl_levelup_ctrl.config(text="Hook 未连接", foreground="#666666")
-            self.lbl_gmap_spawn_ctrl.config(text="DLL 未连接", foreground="#666666")
+            self.lbl_status.config(text=self._t("status.not_found"), foreground="#b00020")
+            self.lbl_counts.config(text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
+            self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
+            self.lbl_gmap_date.config(text=self._t("date.cur_empty"))
+            self.lbl_recall_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
+            self.lbl_mult_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
+            self.lbl_levelup_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
+            self.lbl_gmap_spawn_ctrl.config(text=self._t("dll.disconnected"), foreground="#666666")
+            self.lbl_gmap_encount_count.config(text=self._t("spawn.cur_empty"), foreground="#555555")
             self.custom_encounter_panel.sync_from_trainer(False)
             return
 
@@ -2899,7 +3144,7 @@ class FEFWTrainerApp:
         mgr = self.mem.read_u64(MAIN_BASE + OFF_UNIT_MANAGER)
         units = self.mem.read_u64(mgr + 0x38) if mgr else None
         if not units:
-            self.lbl_status.config(text=f"已连接 fefw.exe (PID: {self.mem.pid}) - 等待加载存档", foreground="#0b5394")
+            self.lbl_status.config(text=self._t("status.waiting_save", pid=self.mem.pid), foreground="#0b5394")
             return
 
         if self.last_units_ptr != units:
@@ -2918,7 +3163,7 @@ class FEFWTrainerApp:
         self._refresh_gold_label()
         self._refresh_gmap_date_label()
 
-        self.lbl_status.config(text=f"已连接 fefw.exe (PID: {self.mem.pid}) - 实时监控中", foreground="#137333")
+        self.lbl_status.config(text=self._t("status.monitoring", pid=self.mem.pid), foreground="#137333")
 
         rows = 0
         row_count = 0
@@ -2986,10 +3231,10 @@ class FEFWTrainerApp:
 
             if kind in (FORCE_PLAYER, FORCE_RESERVE, FORCE_ENEMY, FORCE_ALLY) and len(preview_rows) < 40:
                 label = {
-                    FORCE_PLAYER: "我方(出战)",
-                    FORCE_RESERVE: "我方(营地)",
-                    FORCE_ENEMY: "敌方",
-                    FORCE_ALLY: "友军",
+                    FORCE_PLAYER: self._t("force.player"),
+                    FORCE_RESERVE: self._t("force.reserve"),
+                    FORCE_ENEMY: self._t("force.enemy"),
+                    FORCE_ALLY: self._t("force.ally"),
                 }[kind]
                 peak_str = str(self.peak_hp.get(key, "-")) if kind in (FORCE_PLAYER, FORCE_ALLY) else "-"
                 preview_rows.append((label, self._get_person_name(person), lv, exp, hp, peak_str))
@@ -2999,7 +3244,13 @@ class FEFWTrainerApp:
         if now - self.last_ui_refresh >= 0.4:
             self.last_ui_refresh = now
             self.lbl_counts.config(
-                text=f"我方(出战): {counts[FORCE_PLAYER]}   我方(营地): {counts[FORCE_RESERVE]}   敌方: {counts[FORCE_ENEMY]}   友军: {counts[FORCE_ALLY]}"
+                text=self._t(
+                    "counts.fmt",
+                    p=counts[FORCE_PLAYER],
+                    r=counts[FORCE_RESERVE],
+                    e=counts[FORCE_ENEMY],
+                    a=counts[FORCE_ALLY],
+                )
             )
             sel = self.tree.selection()
             sel_id = sel[0] if sel else None

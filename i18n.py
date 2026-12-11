@@ -1,0 +1,763 @@
+# -*- coding: utf-8 -*-
+"""
+Localization helpers and zh/ja/en translation tables for FEFW Trainer.
+"""
+import ctypes
+
+LANG_LABELS = {"中文": "zh", "日本語": "ja", "English": "en"}
+LABEL_BY_LANG = {v: k for k, v in LANG_LABELS.items()}
+
+
+def detect_windows_ui_language() -> str:
+    """Detect UI language ('zh', 'ja', or 'en') purely from Windows UI locale."""
+    try:
+        primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
+        if primary == 0x04:
+            return "zh"
+        if primary == 0x11:
+            return "ja"
+    except Exception:
+        pass
+    return "en"
+
+
+def tr(lang: str, key: str, **kwargs) -> str:
+    table = TRANSLATIONS.get(key)
+    if table is None:
+        text = key
+    else:
+        text = table.get(lang) or table.get("en") or table.get("zh") or key
+    if kwargs:
+        try:
+            return text.format(**kwargs)
+        except Exception:
+            return text
+    return text
+
+
+STAT_NAMES_I18N = {
+    "zh": ("HP成长", "力", "魔", "技", "速", "守", "魔防", "幸", "魅/体"),
+    "ja": ("HP成長", "力", "魔", "技", "速", "守", "魔防", "幸", "体格/魅力"),
+    "en": ("HP Grw", "Str", "Mag", "Dex", "Spd", "Def", "Res", "Lck", "Bld/Cha"),
+}
+
+RELIANCE_AFFINITY_I18N = {
+    "zh": {0: "-", 1: "普通", 2: "微良", 3: "良好", 4: "最良"},
+    "ja": {0: "-", 1: "普通", 2: "やや良", 3: "良好", 4: "最良"},
+    "en": {0: "-", 1: "Normal", 2: "Good", 3: "Great", 4: "Best"},
+}
+
+RELIANCE_RANK_I18N = {
+    "zh": {1: "无 (1)", 2: "C (2)", 3: "B (3)", 4: "A (4)", 5: "S (5)"},
+    "ja": {1: "なし (1)", 2: "C (2)", 3: "B (3)", 4: "A (4)", 5: "S (5)"},
+    "en": {1: "None (1)", 2: "C (2)", 3: "B (3)", 4: "A (4)", 5: "S (5)"},
+}
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    # App / Top bar
+    "app.title": {
+        "zh": "FEFW 火焰纹章：万紫千红 金手指 v1.0",
+        "ja": "FEFW ファイアーエムブレム リアルタイムトレーナー v1.0",
+        "en": "FEFW Real-Time Trainer v1.0",
+    },
+    "top.process_status": {
+        "zh": "进程状态",
+        "ja": "プロセス状態",
+        "en": "Process Status",
+    },
+    "top.ui_lang": {
+        "zh": "界面语言:",
+        "ja": "表示言語:",
+        "en": "Language:",
+    },
+    "status.searching": {
+        "zh": "正在查找 fefw.exe ...",
+        "ja": "fefw.exe を検索中...",
+        "en": "Searching for fefw.exe ...",
+    },
+    "status.not_found": {
+        "zh": "未检测到 fefw.exe（请先启动游戏）",
+        "ja": "fefw.exe が見つかりません（先にゲームを起動してください）",
+        "en": "fefw.exe not detected (please launch the game first)",
+    },
+    "status.waiting_save": {
+        "zh": "已连接 fefw.exe (PID: {pid}) - 等待加载存档",
+        "ja": "fefw.exe に接続済み (PID: {pid}) - セーブデータ読込待ち",
+        "en": "Attached to fefw.exe (PID: {pid}) - Waiting for save data",
+    },
+    "status.monitoring": {
+        "zh": "已连接 fefw.exe (PID: {pid}) - 实时监控中",
+        "ja": "fefw.exe に接続済み (PID: {pid}) - リアルタイム監視中",
+        "en": "Attached to fefw.exe (PID: {pid}) - Monitoring",
+    },
+    "counts.fmt": {
+        "zh": "我方(出战): {p}   我方(营地): {r}   敌方: {e}   友军: {a}",
+        "ja": "自軍(出撃): {p}   自軍(拠点): {r}   敵軍: {e}   友軍: {a}",
+        "en": "Player(Deployed): {p}   Player(Camp): {r}   Enemy: {e}   Ally: {a}",
+    },
+
+    # Notebook tabs
+    "tab.main": {
+        "zh": "  实时修改 & 单位  ",
+        "ja": "  リアルタイム & ユニット  ",
+        "en": "  Real-Time & Units  ",
+    },
+    "tab.gmap": {
+        "zh": "  大地图 & 鉴赏  ",
+        "ja": "  ワールドマップ & ギャラリー  ",
+        "en": "  World Map & Gallery  ",
+    },
+    "tab.encounter": {
+        "zh": "  自定义遭遇战 [需要Mod]  ",
+        "ja": "  カスタム遭遇戦 [Mod必須]  ",
+        "en": "  Custom Encounter [Mod]  ",
+    },
+
+    # Main tab - Real-time locks
+    "lock.frame": {
+        "zh": "实时锁定功能（无需重启游戏）",
+        "ja": "リアルタイム固定機能（再起動不要）",
+        "en": "Real-Time Locks (No Restart Required)",
+    },
+    "lock.god_player": {
+        "zh": "我方不掉血（锁当前最高HP）",
+        "ja": "自軍HP減らない（現在最大HP固定）",
+        "en": "Player God Mode (Lock Peak HP)",
+    },
+    "lock.ohk": {
+        "zh": "一击必杀（敌方血量锁定为 1）",
+        "ja": "一撃必殺（敵HPを1に固定）",
+        "en": "One-Hit Kill (Lock Enemy HP to 1)",
+    },
+    "lock.inf_action": {
+        "zh": "我方无限行动（待机自动刷新）",
+        "ja": "自軍無限行動（待機後に自動再行動）",
+        "en": "Infinite Actions (Auto-Refresh)",
+    },
+    "lock.weaken_enemy": {
+        "zh": "敌方弱化（全属性清零/必中破防）",
+        "ja": "敵弱体化（全能力0・必中）",
+        "en": "Weaken Enemies (Zero All Stats)",
+    },
+    "lock.god_ally": {
+        "zh": "绿军友军不掉血",
+        "ja": "友軍（緑軍）HP減らない",
+        "en": "Ally God Mode",
+    },
+    "lock.exp99": {
+        "zh": "一战升级（我方经验锁定 99）",
+        "ja": "1戦でレベルアップ（経験値99固定）",
+        "en": "Level Up Every Battle (Lock EXP 99)",
+    },
+    "lock.inf_weapons": {
+        "zh": "无限武器耐久",
+        "ja": "武器耐久無限",
+        "en": "Infinite Weapon Durability",
+    },
+    "lock.inf_magic": {
+        "zh": "无限魔法次数",
+        "ja": "魔法回数無限",
+        "en": "Infinite Magic Uses",
+    },
+    "lock.inf_medicine": {
+        "zh": "无限药品次数",
+        "ja": "傷薬など道具回数無限",
+        "en": "Infinite Consumable Uses",
+    },
+    "lock.freeze_gmap": {
+        "zh": "冻结大地图回合（锁当前日期）",
+        "ja": "ワールドマップ経過凍結（現在日時固定）",
+        "en": "Freeze World Map Time (Lock Date)",
+    },
+    "lock.gmap_move10": {
+        "zh": "大地图移动力改为 10（原为 3）",
+        "ja": "ワールドマップ移動力10（通常3）",
+        "en": "World Map Move = 10 (Default 3)",
+    },
+    "lock.divine_sand": {
+        "zh": "锁定天刻之白沙为 100（无限加护）",
+        "ja": "天刻の拍動/白砂 100固定",
+        "en": "Lock Divine Pulse Sand to 100",
+    },
+    "lock.gmap_no_encount": {
+        "zh": "大地图路过敌兵不遇敌（免战）[需要Mod: FefwTrainerMods]",
+        "ja": "マップ上で敵に接触しても戦闘回避 [Mod: FefwTrainerMods]",
+        "en": "No Random Map Encounters [Mod: FefwTrainerMods]",
+    },
+    "lock.gmap_free_resonance": {
+        "zh": "大地图刃鸣无消耗 & 100%刷怪",
+        "ja": "刃鳴り消費なし & 敵出現率100%",
+        "en": "Free Map Resonance & 100% Spawn",
+    },
+    "lock.anna_shop_all": {
+        "zh": "全图鉴商店（达古扎道具店卖全道具 / 武器店卖全武器，无限库存）",
+        "ja": "全品揃えショップ（ダグザ道具屋・武器屋で全アイテム販売＆在庫無限）",
+        "en": "All-Item Shop (Dagzion Item & Weapon Shops, Unlimited Stock)",
+    },
+
+    # Multipliers
+    "mult.frame": {
+        "zh": "获取倍率调节 [需要Mod: FefwTrainerMods]（Hook 模式，仅对我方有效，1 = 原倍）",
+        "ja": "獲得倍率調整 [Mod: FefwTrainerMods]（Hookモード・自軍のみ・1=等倍）",
+        "en": "Gain Multipliers [Mod: FefwTrainerMods] (Hook, Player Only, 1 = Normal)",
+    },
+    "mult.exp": {"zh": "经验值倍率:", "ja": "経験値倍率:", "en": "EXP Mult:"},
+    "mult.class": {"zh": "兵种熟练度:", "ja": "兵種熟練度:", "en": "Class Mastery:"},
+    "mult.weapon": {"zh": "武器熟练度:", "ja": "武器熟練度:", "en": "Weapon Mastery:"},
+    "mult.unit_suffix": {"zh": "倍", "ja": "倍", "en": "x"},
+    "mult.reset": {"zh": "重置 1x", "ja": "1倍に戻す", "en": "Reset 1x"},
+
+    # Level-up control
+    "lu.frame": {
+        "zh": "升级能力提升 [需要Mod: FefwTrainerMods]（Hook 模式，不达标自动重随并择优）",
+        "ja": "レベルアップ成長保証 [Mod: FefwTrainerMods]（Hookモード・条件未満は自動リロール）",
+        "en": "Level-Up Reroll [Mod: FefwTrainerMods] (Hook, Auto-Reroll Below Min Gains)",
+    },
+    "lu.enable": {"zh": "启用保底提升", "ja": "最低成長保証を有効化", "en": "Enable Min Gains"},
+    "lu.min_gains": {"zh": "至少提升能力数:", "ja": "最低上昇項目数:", "en": "Min Gains:"},
+    "lu.stat_unit": {"zh": "项", "ja": "項目", "en": "stats"},
+    "lu.max_attempts": {"zh": "最多尝试:", "ja": "最大試行:", "en": "Max Rerolls:"},
+    "lu.attempt_unit": {"zh": "次", "ja": "回", "en": "tries"},
+
+    # Hook / DLL common labels
+    "hook.disconnected": {"zh": "Hook 未连接", "ja": "Hook 未接続", "en": "Hook Disconnected"},
+    "hook.connected": {"zh": "Hook 已连接", "ja": "Hook 接続済み", "en": "Hook Connected"},
+    "dll.disconnected": {"zh": "DLL 未连接", "ja": "DLL 未接続", "en": "DLL Disconnected"},
+    "dll.disconnected_restart": {
+        "zh": "DLL 未连接(重启生效)",
+        "ja": "DLL 未接続(再起動で有効)",
+        "en": "DLL Disconnected (Restart Req.)",
+    },
+    "dll.connected": {"zh": "DLL 已连接", "ja": "DLL 接続済み", "en": "DLL Connected"},
+
+    # Batch actions
+    "batch.frame": {
+        "zh": "一键强化（针对当前所有我方角色）",
+        "ja": "一括強化（現在の自軍全ユニット対象）",
+        "en": "Batch Enhance (All Current Player Units)",
+    },
+    "batch.boost_all": {"zh": "全员属性 +10", "ja": "全員全能力 +10", "en": "All Stats +10"},
+    "batch.max_mastery": {"zh": "全员熟练度拉满 (S+)", "ja": "全員熟練度最大 (S+)", "en": "Max All Mastery (S+)"},
+    "batch.exp99": {"zh": "全员经验设为 99", "ja": "全員経験値 99", "en": "Set All EXP 99"},
+    "batch.refresh_act": {"zh": "刷新我方行动", "ja": "自軍行動回復", "en": "Refresh Actions"},
+    "batch.reset_peak": {"zh": "重置峰值血量", "ja": "最大HP記録リセット", "en": "Reset Peak HP"},
+    "batch.restore_normal": {"zh": "全员还原正常能力", "ja": "全員能力を正常値に戻す", "en": "Restore Normal Stats"},
+
+    # Gold editor
+    "gold.frame": {
+        "zh": "金钱编辑（军资金 / 所持金）",
+        "ja": "所持金編集（軍資金）",
+        "en": "Gold Editor",
+    },
+    "gold.cur_empty": {"zh": "当前金钱: - G", "ja": "現在所持金: - G", "en": "Current Gold: - G"},
+    "gold.cur_val": {"zh": "当前金钱: {val:,} G", "ja": "現在所持金: {val:,} G", "en": "Current Gold: {val:,} G"},
+    "gold.read": {"zh": "读取", "ja": "読込", "en": "Read"},
+    "gold.set": {"zh": "设置", "ja": "設定", "en": "Set"},
+    "gold.max": {"zh": "最大 (9999999)", "ja": "最大 (9999999)", "en": "Max (9999999)"},
+    "gold.lock": {"zh": "锁定金钱为 9999999", "ja": "所持金を 9999999 に固定", "en": "Lock Gold at 9999999"},
+
+    # Unit monitor
+    "mon.frame": {
+        "zh": "单位监控（选中任意单位可查看/强化属性）",
+        "ja": "ユニット監視（選択して能力確認・強化）",
+        "en": "Unit Monitor (Select a Unit to Inspect / Enhance)",
+    },
+    "mon.name_lang": {"zh": "角色名语言:", "ja": "キャラ名言語:", "en": "Name Language:"},
+    "mon.col_force": {"zh": "阵营", "ja": "所属", "en": "Force"},
+    "mon.col_name": {"zh": "角色名", "ja": "名前", "en": "Name"},
+    "mon.col_hp": {"zh": "当前HP", "ja": "現在HP", "en": "HP"},
+    "mon.col_peak": {"zh": "锁定峰值", "ja": "固定上限", "en": "Peak"},
+    "mon.detail_empty": {
+        "zh": "未选中单位（点击上方列表查看 9 项属性）",
+        "ja": "ユニット未選択（上のリストから選択して能力を表示）",
+        "en": "No unit selected (click a unit above to view 9 stats)",
+    },
+    "mon.boost_sel": {"zh": "选中单位属性+5", "ja": "選択ユニット能力+5", "en": "Selected Stats +5"},
+    "mon.restore_sel": {"zh": "还原正常能力", "ja": "正常能力に戻す", "en": "Restore Stats"},
+    "mon.mastery_sel": {"zh": "选中熟练度拉满", "ja": "選択熟練度最大", "en": "Max Mastery"},
+    "mon.support_edit": {"zh": "支援值编辑...", "ja": "支援値編集...", "en": "Support Editor..."},
+
+    "force.player": {"zh": "我方(出战)", "ja": "自軍(出撃)", "en": "Player(Deploy)"},
+    "force.reserve": {"zh": "我方(营地)", "ja": "自軍(拠点)", "en": "Player(Camp)"},
+    "force.enemy": {"zh": "敌方", "ja": "敵軍", "en": "Enemy"},
+    "force.ally": {"zh": "友军", "ja": "友軍", "en": "Ally"},
+    "force.other": {"zh": "其他", "ja": "その他", "en": "Other"},
+
+    # Gmap Date
+    "date.frame": {
+        "zh": "大地图日期控制（倒转 / 修改，建议先手动存档）",
+        "ja": "ワールドマップ日時制御（巻き戻し・変更／事前に手動セーブ推奨）",
+        "en": "World Map Date Control (Rewind / Edit — Save Manually First)",
+    },
+    "date.cur_empty": {
+        "zh": "当前日期: -   |   截止日期: -",
+        "ja": "現在日時: -   |   期限日時: -",
+        "en": "Current Date: -   |   Deadline: -",
+    },
+    "date.cur_val": {
+        "zh": "当前日期: {cur}   |   截止日期: {dl}",
+        "ja": "現在日時: {cur}   |   期限日時: {dl}",
+        "en": "Current Date: {cur}   |   Deadline: {dl}",
+    },
+    "date.rev_1h": {"zh": "倒转 1 小时", "ja": "1時間戻す", "en": "-1 Hour"},
+    "date.rev_6h": {"zh": "倒转 6 小时", "ja": "6時間戻す", "en": "-6 Hours"},
+    "date.rev_1d": {"zh": "倒转 1 天", "ja": "1日戻す", "en": "-1 Day"},
+    "date.rev_7d": {"zh": "倒转 7 天", "ja": "7日戻す", "en": "-7 Days"},
+    "date.fwd_1d": {"zh": "前进 1 天", "ja": "1日進める", "en": "+1 Day"},
+    "date.y": {"zh": "年", "ja": "年", "en": "Y"},
+    "date.m": {"zh": "月", "ja": "月", "en": "M"},
+    "date.d": {"zh": "日", "ja": "日", "en": "D"},
+    "date.h": {"zh": "时", "ja": "時", "en": "h"},
+    "date.min": {"zh": "分", "ja": "分", "en": "m"},
+    "date.s": {"zh": "秒", "ja": "秒", "en": "s"},
+    "date.read_cur": {"zh": "读取当前", "ja": "現在値読込", "en": "Read Current"},
+    "date.apply": {"zh": "应用修改", "ja": "変更を適用", "en": "Apply"},
+
+    # Gmap Enemy Spawn
+    "spawn.frame": {
+        "zh": "大地图遭遇战生成 / 消除 [需要Mod: GmapEnemySpawn]（无需重编游戏）",
+        "ja": "ワールドマップ遭遇戦 生成 / 消去 [Mod: GmapEnemySpawn]（再ビルド不要）",
+        "en": "World Map Encounter Spawn / Clear [Mod: GmapEnemySpawn]",
+    },
+    "spawn.pos": {"zh": "位置:", "ja": "場所:", "en": "Location:"},
+    "spawn.mode_near": {"zh": "主角附近据点", "ja": "主人公付近の拠点", "en": "Near Protagonist"},
+    "spawn.mode_rand": {"zh": "全图随机据点", "ja": "全マップランダム", "en": "Random Map Spot"},
+    "spawn.mode_res": {"zh": "免费触发刃鸣", "ja": "無料刃鳴り発動", "en": "Free Resonance"},
+    "spawn.type": {"zh": "类型:", "ja": "種類:", "en": "Type:"},
+    "spawn.btype_map": {"zh": "棋盘地图战", "ja": "通常マップ戦", "en": "Tactical Map"},
+    "spawn.btype_inst": {"zh": "指示战(可跳过)", "ja": "指示戦(スキップ可)", "en": "Command Battle (Skippable)"},
+    "spawn.count": {"zh": "数量:", "ja": "数:", "en": "Count:"},
+    "spawn.level": {"zh": "等级(0=默认):", "ja": "Lv(0=既定):", "en": "Lv(0=Def):"},
+    "spawn.btn_spawn": {"zh": "立即生成", "ja": "今すぐ生成", "en": "Spawn Now"},
+    "spawn.clear_count": {"zh": "消除数量:", "ja": "消去数:", "en": "Clear Count:"},
+    "spawn.btn_clear_n": {"zh": "消除指定数量", "ja": "指定数を消去", "en": "Clear Count"},
+    "spawn.btn_clear_all": {"zh": "消除全部遭遇战", "ja": "全遭遇戦を消去", "en": "Clear All"},
+    "spawn.cur_empty": {"zh": "当前遭遇战: -", "ja": "現在の遭遇戦: -", "en": "Encounters: -"},
+    "spawn.cur_val": {"zh": "当前遭遇战: {cnt}", "ja": "現在の遭遇戦: {cnt}", "en": "Encounters: {cnt}"},
+    "spawn.need_dll_update": {"zh": "当前遭遇战: 需更新DLL", "ja": "現在の遭遇戦: DLL更新が必要", "en": "Encounters: Update DLL"},
+    "spawn.cleared_fmt": {"zh": "已消除 -{n} (剩余 {rem})", "ja": "消去 -{n} (残り {rem})", "en": "Cleared -{n} (Rem: {rem})"},
+    "spawn.spawned_fmt": {"zh": "已生成 +{n} (累计 {tot})", "ja": "生成 +{n} (累計 {tot})", "en": "Spawned +{n} (Total: {tot})"},
+    "spawn.enter_gmap": {"zh": "请先进入大地图", "ja": "先にワールドマップへ移動してください", "en": "Enter World Map first"},
+    "spawn.no_clear_target": {"zh": "当前无可消除遭遇战", "ja": "消去可能な遭遇戦がありません", "en": "No encounters to clear"},
+    "spawn.no_spawn_spot": {"zh": "当前无可刷怪据点", "ja": "出現可能な拠点がありません", "en": "No spawn spots available"},
+    "spawn.spawning": {"zh": "正在生成...", "ja": "生成中...", "en": "Spawning..."},
+    "spawn.clearing": {"zh": "正在消除...", "ja": "消去中...", "en": "Clearing..."},
+
+    # Recall / Gallery
+    "recall.frame": {
+        "zh": "鉴赏解锁（写入内存后在游戏中保存即可持久化）",
+        "ja": "ギャラリー解放（メモリ書込後にゲーム内でセーブすると永続化）",
+        "en": "Gallery Unlock (Save in-game after unlocking to persist)",
+    },
+    "recall.unlock_event": {"zh": "解锁全部事件鉴赏", "ja": "全イベント回想を解放", "en": "Unlock All Events"},
+    "recall.unlock_movie": {"zh": "解锁全部动画鉴赏", "ja": "全ムービーを解放", "en": "Unlock All Movies"},
+    "recall.unlock_support": {"zh": "解锁全部支援鉴赏", "ja": "全支援会話を解放", "en": "Unlock All Supports"},
+    "recall.cat_event": {"zh": "事件鉴赏", "ja": "イベント回想", "en": "Event Gallery"},
+    "recall.cat_movie": {"zh": "动画鉴赏", "ja": "ムービー", "en": "Movie Gallery"},
+    "recall.cat_support": {"zh": "支援鉴赏", "ja": "支援会話", "en": "Support Gallery"},
+    "recall.gender_lbl": {
+        "zh": "事件鉴赏主角性别 [需要Mod: EventGalleryControl]：",
+        "ja": "イベント回想 主人公性別 [Mod: EventGalleryControl]：",
+        "en": "Event Gallery Protagonist Gender [Mod: EventGalleryControl]:",
+    },
+    "recall.gender_save": {"zh": "跟随存档", "ja": "セーブ準拠", "en": "Follow Save"},
+    "recall.gender_male": {"zh": "强制男主", "ja": "男性固定", "en": "Force Male"},
+    "recall.gender_female": {"zh": "强制女主", "ja": "女性固定", "en": "Force Female"},
+    "recall.part3_btn": {
+        "zh": "第三部剧情细节 [需要Mod]...",
+        "ja": "第3部イベント詳細 [Mod必須]...",
+        "en": "Part 3 Event Flags [Mod]...",
+    },
+    "recall.no_dll": {
+        "zh": "未加载 Hook DLL（需在启动器启用并 Build）",
+        "ja": "Hook DLL 未読込（ランチャーで有効化＆Buildが必要）",
+        "en": "Hook DLL not loaded (Enable in launcher & Build)",
+    },
+    "recall.ov_suffix": {"zh": " | 覆盖{cnt}项", "ja": " | 上書{cnt}件", "en": " | {cnt} overrides"},
+    "recall.active": {
+        "zh": "Hook 已生效（回放中{suffix}）",
+        "ja": "Hook 有効（再生中{suffix}）",
+        "en": "Hook Active (Playing{suffix})",
+    },
+    "recall.ready": {
+        "zh": "Hook 已就绪（待机{suffix}）",
+        "ja": "Hook 待機中（準備完了{suffix}）",
+        "en": "Hook Ready (Idle{suffix})",
+    },
+
+    # Messageboxes & dialogs
+    "dlg.notice": {"zh": "提示", "ja": "通知", "en": "Notice"},
+    "dlg.error": {"zh": "错误", "ja": "エラー", "en": "Error"},
+    "dlg.done": {"zh": "完成", "ja": "完了", "en": "Done"},
+    "dlg.not_connected": {"zh": "未连接", "ja": "未接続", "en": "Not Connected"},
+    "dlg.not_ready": {"zh": "未就绪", "ja": "準備未完了", "en": "Not Ready"},
+    "dlg.no_hook_dll": {"zh": "未加载 Hook DLL", "ja": "Hook DLL 未読込", "en": "Hook DLL Not Loaded"},
+    "dlg.no_mod_dll": {"zh": "未加载 Mod DLL", "ja": "Mod DLL 未読込", "en": "Mod DLL Not Loaded"},
+    "dlg.dll_too_old": {"zh": "DLL 版本过旧", "ja": "DLL バージョンが古い", "en": "DLL Version Too Old"},
+    "dlg.no_data": {"zh": "未找到数据", "ja": "データが見つかりません", "en": "Data Not Found"},
+    "dlg.confirm_restore": {"zh": "确认还原", "ja": "復元の確認", "en": "Confirm Restore"},
+    "dlg.unlock_done": {"zh": "解锁完成", "ja": "解放完了", "en": "Unlock Complete"},
+    "dlg.invalid_input": {"zh": "输入无效", "ja": "入力エラー", "en": "Invalid Input"},
+
+    "msg.no_proc_or_date": {
+        "zh": "未检测到运行中的 fefw.exe 或尚未加载大地图日期。",
+        "ja": "実行中の fefw.exe が見つからないか、マップ日時が読み込まれていません。",
+        "en": "fefw.exe is not running or world map date is not loaded yet.",
+    },
+    "msg.write_date_fail": {
+        "zh": "写入当前日期失败。",
+        "ja": "現在日時の書き込みに失敗しました。",
+        "en": "Failed to write current date.",
+    },
+    "msg.no_proc_or_save_date": {
+        "zh": "未检测到运行中的 fefw.exe 或尚未加载存档日期。",
+        "ja": "実行中の fefw.exe が見つからないか、セーブ日時が読み込まれていません。",
+        "en": "fefw.exe is not running or save date is not loaded yet.",
+    },
+    "msg.invalid_cur_date": {
+        "zh": "当前日期格式无效，无法计算偏移：{e}",
+        "ja": "現在日時の形式が無効です：{e}",
+        "en": "Invalid current date format: {e}",
+    },
+    "msg.invalid_date_nums": {
+        "zh": "请输入合法的年月日时分秒整数。",
+        "ja": "有効な年月日時分秒の整数を入力してください。",
+        "en": "Please enter valid integers for year, month, day, hour, minute, and second.",
+    },
+    "msg.no_fefw": {
+        "zh": "未检测到 fefw.exe，请先启动游戏。",
+        "ja": "fefw.exe が見つかりません。先にゲームを起動してください。",
+        "en": "fefw.exe not detected. Please launch the game first.",
+    },
+    "msg.param_not_ready": {
+        "zh": "变量表尚未加载，请先进入游戏加载存档后再试。",
+        "ja": "変数テーブルが未読込です。ゲーム内でセーブデータを読み込んでください。",
+        "en": "Parameter table not loaded yet. Please load a save in-game first.",
+    },
+    "msg.param_empty": {
+        "zh": "变量表为空，请先加载存档后再试。",
+        "ja": "変数テーブルが空です。先にセーブデータを読み込んでください。",
+        "en": "Parameter table is empty. Please load a save first.",
+    },
+    "msg.recall_summary": {
+        "zh": "{title}处理完成（共 {total} 项）：\n- 本次新解锁：{new} 个标签\n- 原已解锁：{old} 个标签",
+        "ja": "{title}の処理が完了しました（全 {total} 件）：\n- 新規解放：{new} 個\n- 解放済み：{old} 個",
+        "en": "{title} completed ({total} total):\n- Newly unlocked: {new}\n- Already unlocked: {old}",
+    },
+    "msg.recall_missing": {
+        "zh": "\n- 未在变量表找到：{missing} 个",
+        "ja": "\n- 変数テーブル未検出：{missing} 個",
+        "en": "\n- Not found in table: {missing}",
+    },
+    "msg.recall_save_tip": {
+        "zh": "\n\n提示：在游戏内保存一次存档即可持久生效。",
+        "ja": "\n\nヒント：ゲーム内で一度セーブすると永続化されます。",
+        "en": "\n\nTip: Save your game once in-game to make changes permanent.",
+    },
+    "msg.missing_hook_dll_spawn": {
+        "zh": "未检测到 fefw_trainer_mods.dll。\n请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。\n\n提示：如果不想现在重启游戏，可先勾选上方「大地图刃鸣无消耗 & 100%刷怪」，在游戏大地图里无限免费使用刃鸣刷遭遇战。",
+        "ja": "fefw_trainer_mods.dll が検出されません。\nゲームを終了し、ランチャーで「FefwTrainerMods」を有効にして再 Build してから起動してください。\n\nヒント：再起動せずに試す場合は、上の「刃鳴り消費なし & 敵出現率100%」を有効にしてください。",
+        "en": "fefw_trainer_mods.dll was not detected.\nPlease close the game, enable 'FefwTrainerMods' in the launcher, Build, and relaunch.\n\nTip: Without restarting, you can check 'Free Map Resonance & 100% Spawn' above to spawn encounters for free.",
+    },
+    "msg.missing_hook_dll": {
+        "zh": "未检测到 fefw_trainer_mods.dll。\n请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。",
+        "ja": "fefw_trainer_mods.dll が検出されません。\nゲームを終了し、ランチャーで「FefwTrainerMods」を有効にして再 Build してから起動してください。",
+        "en": "fefw_trainer_mods.dll was not detected.\nPlease close the game, enable 'FefwTrainerMods' in the launcher, Build, and relaunch.",
+    },
+    "msg.dll_old_clear": {
+        "zh": "当前加载的 fefw_trainer_mods.dll 不支持消除遭遇战功能。\n请关闭游戏并重启启动器以加载最新编译的 Mod DLL。",
+        "ja": "現在の fefw_trainer_mods.dll は遭遇戦消去に対応していません。\nゲームを終了し、最新の Mod DLL をビルドして再起動してください。",
+        "en": "The loaded fefw_trainer_mods.dll does not support clearing encounters.\nPlease close the game and rebuild the latest Mod DLL.",
+    },
+    "msg.missing_lu_dll": {
+        "zh": "未检测到 fefw_trainer_mods.dll（缺少 g_level_up_ctrl）。\n请确认已启用 FefwTrainerMods 并在 EmblemWeave 中重新 Build 游戏。",
+        "ja": "fefw_trainer_mods.dll（g_level_up_ctrl）が検出されません。\nFefwTrainerMods を有効にして再 Build されているか確認してください。",
+        "en": "fefw_trainer_mods.dll (g_level_up_ctrl) was not detected.\nPlease ensure FefwTrainerMods is enabled and rebuilt.",
+    },
+    "msg.proc_disconnected": {"zh": "游戏进程未连接。", "ja": "ゲームプロセス未接続。", "en": "Game process not attached."},
+    "msg.global_not_loaded": {
+        "zh": "尚未读取到全局数据，请先加载存档。",
+        "ja": "グローバルデータが未読込です。先にセーブデータを読み込んでください。",
+        "en": "Global data not loaded yet. Please load a save first.",
+    },
+    "msg.write_gold_fail": {"zh": "写入金钱失败。", "ja": "所持金の書き込みに失敗しました。", "en": "Failed to write gold."},
+    "msg.read_gold_fail": {
+        "zh": "当前未连接到存档或读取金钱失败。",
+        "ja": "セーブデータ未接続、または所持金の読込に失敗しました。",
+        "en": "Not attached to save data or failed to read gold.",
+    },
+    "msg.invalid_gold": {"zh": "无效的金钱数值: {raw}", "ja": "無効な所持金です: {raw}", "en": "Invalid gold value: {raw}"},
+    "msg.refreshed_actions": {
+        "zh": "已刷新 {n} 名我方出战角色的行动状态。",
+        "ja": "自軍出撃ユニット {n} 人の行動状態を回復しました。",
+        "en": "Refreshed action state for {n} deployed player unit(s).",
+    },
+    "msg.boosted_all": {
+        "zh": "已为 {n} 名我方角色全属性 +10（上限 99）。",
+        "ja": "自軍 {n} 人の全能力を +10（上限99）しました。",
+        "en": "Boosted all stats by +10 (cap 99) for {n} player unit(s).",
+    },
+    "msg.confirm_restore_all": {
+        "zh": "将按各角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除金手指和加点道具的额外属性。\n\n确定要还原所有我方角色吗？",
+        "ja": "各ユニットの【現在Lv】と【現在兵種+個人成長率】の期待値で能力を再計算し、チートやドーピングによる増加分をリセットします。\n\n自軍全員を元に戻しますか？",
+        "en": "Recalculate stats from each unit's current level and class/personal growth rates, removing trainer and stat-booster bonuses.\n\nRestore all player units?",
+    },
+    "msg.restored_all": {
+        "zh": "已将 {n} 名我方角色还原为当前等级的正常期望能力。",
+        "ja": "自軍 {n} 人の能力を現在レベルの正常な期待値に戻しました。",
+        "en": "Restored normal expected stats for {n} player unit(s).",
+    },
+    "msg.maxed_mastery": {
+        "zh": "已将 {n} 名我方角色的武器/魔法/兵种熟练度拉满（2560）。",
+        "ja": "自軍 {n} 人の武器・魔法・兵種熟練度を最大（2560）にしました。",
+        "en": "Maxed weapon/magic/class mastery (2560) for {n} player unit(s).",
+    },
+    "msg.set_exp99": {
+        "zh": "已将 {n} 名我方角色 EXP 设为 99。",
+        "ja": "自軍 {n} 人の経験値を 99 に設定しました。",
+        "en": "Set EXP to 99 for {n} player unit(s).",
+    },
+    "msg.confirm_restore_one": {
+        "zh": "将按该角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除金手指和加点道具的额外属性。\n\n确定要还原吗？",
+        "ja": "このユニットの【現在Lv】と【現在兵種+個人成長率】の期待値で能力を再計算し、チートやドーピングによる増加分をリセットします。\n\n元に戻しますか？",
+        "en": "Recalculate stats from this unit's current level and class/personal growth rates, removing trainer and stat-booster bonuses.\n\nRestore this unit?",
+    },
+    "msg.restored_one": {
+        "zh": "已将该角色还原为当前等级的正常期望能力。",
+        "ja": "このユニットの能力を現在レベルの正常な期待値に戻しました。",
+        "en": "Restored normal expected stats for this unit.",
+    },
+
+    # Part 3 Recall window
+    "p3.no_recall_bin": {
+        "zh": "未能读取 GameData/Recall.bin，请确认 romfs 路径。",
+        "ja": "GameData/Recall.bin を読み込めませんでした。romfs パスを確認してください。",
+        "en": "Failed to read GameData/Recall.bin. Please check your romfs path.",
+    },
+    "p3.title": {
+        "zh": "第三部事件鉴赏细节控制",
+        "ja": "第3部イベント回想 詳細制御",
+        "en": "Part 3 Event Gallery Flag Control",
+    },
+    "p3.select_left": {
+        "zh": "请选择左侧第三部事件",
+        "ja": "左側から第3部イベントを選択してください",
+        "en": "Select a Part 3 event on the left",
+    },
+    "p3.no_flags": {
+        "zh": "该条目没有可切换的保存/条件旗标。",
+        "ja": "この項目には切り替え可能なフラグがありません。",
+        "en": "No toggleable flags for this entry.",
+    },
+    "p3.flag_default": {"zh": "默认", "ja": "既定", "en": "Default"},
+    "p3.flag_on": {"zh": "开启", "ja": "ON", "en": "On"},
+    "p3.flag_off": {"zh": "关闭", "ja": "OFF", "en": "Off"},
+    "p3.all_on": {"zh": "本页全开启", "ja": "この頁すべてON", "en": "All On (Page)"},
+    "p3.all_default": {"zh": "本页全默认", "ja": "この頁すべて既定", "en": "All Default (Page)"},
+    "p3.clear_all": {"zh": "清空全部覆盖", "ja": "全上書をクリア", "en": "Clear All Overrides"},
+
+    # Support editor window
+    "sup.select_unit_first": {
+        "zh": "请先在上方单位列表中选择一个同伴。",
+        "ja": "先に上のユニット一覧から味方を選択してください。",
+        "en": "Please select an ally unit from the list above first.",
+    },
+    "sup.title": {
+        "zh": "支援值编辑（单个 / 批量）",
+        "ja": "支援値編集（個別 / 一括）",
+        "en": "Support Editor (Single / Batch)",
+    },
+    "sup.no_change": {"zh": "不修改", "ja": "変更しない", "en": "No Change"},
+    "sup.cur_unit_empty": {"zh": "当前同伴: -", "ja": "対象キャラ: -", "en": "Current Unit: -"},
+    "sup.cur_unit_val": {"zh": "当前同伴: {name}", "ja": "対象キャラ: {name}", "en": "Current Unit: {name}"},
+    "sup.follow_main": {"zh": "跟随主界面选中单位", "ja": "メイン画面の選択に連動", "en": "Follow Main Selection"},
+    "sup.search_partner": {"zh": "搜索对方同伴:", "ja": "相手を検索:", "en": "Search Partner:"},
+    "sup.only_party": {"zh": "仅显示当前在队同伴", "ja": "現在の自軍メンバーのみ", "en": "Party Members Only"},
+    "sup.refresh": {"zh": "刷新", "ja": "更新", "en": "Refresh"},
+    "sup.col_partner": {"zh": "对方同伴", "ja": "相手", "en": "Partner"},
+    "sup.col_status": {"zh": "状态", "ja": "状態", "en": "Status"},
+    "sup.col_affinity": {"zh": "相性", "ja": "相性", "en": "Affinity"},
+    "sup.col_rank": {"zh": "支援等级", "ja": "支援ランク", "en": "Rank"},
+    "sup.col_score": {"zh": "当前支援值", "ja": "現在支援値", "en": "Score"},
+    "sup.edit_box": {
+        "zh": "设置支援值（支持单选、Ctrl/Shift多选、或批量设置全部）",
+        "ja": "支援値設定（単体・Ctrl/Shift複数選択・全件一括対応）",
+        "en": "Edit Support (Single, Ctrl/Shift Multi-Select, or Batch All)",
+    },
+    "sup.score_lbl": {"zh": "支援值 (0~65535):", "ja": "支援値 (0~65535):", "en": "Score (0~65535):"},
+    "sup.rank_lbl": {"zh": "支援等级:", "ja": "支援ランク:", "en": "Rank:"},
+    "sup.apply_sel": {"zh": "设置选中", "ja": "選択に適用", "en": "Apply Selected"},
+    "sup.apply_all": {"zh": "批量设置全部", "ja": "全件に一括適用", "en": "Apply All"},
+    "sup.quick_lbl": {"zh": "快捷操作(选中):", "ja": "クイック操作(選択):", "en": "Quick Presets (Selected):"},
+    "sup.clear_zero": {"zh": "清零 (0)", "ja": "リセット (0)", "en": "Zero (0)"},
+    "sup.sel_all": {"zh": "全选列表", "ja": "すべて選択", "en": "Select All"},
+    "sup.desel": {"zh": "取消选择", "ja": "選択解除", "en": "Deselect"},
+    "sup.tip_default": {
+        "zh": "提示: 单击选择单个同伴，Ctrl/Shift 多选，双击可读取该行支援值。",
+        "ja": "ヒント: クリックで選択、Ctrl/Shiftで複数選択、ダブルクリックで値を読み込みます。",
+        "en": "Tip: Click to select, Ctrl/Shift to multi-select, double-click a row to load its values.",
+    },
+    "sup.loaded_cnt": {
+        "zh": "共读取到 {total} 条支援关系（当前显示 {vis} 条）。",
+        "ja": "{total} 件の支援関係を読み込みました（表示中 {vis} 件）。",
+        "en": "Loaded {total} support entries ({vis} shown).",
+    },
+    "sup.invalid_score": {
+        "zh": "请输入 0 到 65535 之间的整数作为支援值。",
+        "ja": "支援値には 0〜65535 の整数を入力してください。",
+        "en": "Please enter an integer between 0 and 65535 for support score.",
+    },
+    "sup.no_entries": {"zh": "没有可修改的同伴条目。", "ja": "変更可能な項目がありません。", "en": "No editable entries."},
+    "sup.updated_cnt": {
+        "zh": "已成功更新 {cnt} 名同伴的支援值 (支援值={score}{rank_msg})。",
+        "ja": "{cnt} 人の支援値を更新しました (支援値={score}{rank_msg})。",
+        "en": "Updated support for {cnt} partner(s) (Score={score}{rank_msg}).",
+    },
+    "sup.rank_msg": {"zh": "，等级={rank}", "ja": "、ランク={rank}", "en": ", Rank={rank}"},
+    "sup.select_or_all": {
+        "zh": "请先在列表中选择至少一个同伴，或点击「批量设置全部」。",
+        "ja": "リストから1人以上選択するか、「全件に一括適用」を押してください。",
+        "en": "Select at least one partner in the list, or click 'Apply All'.",
+    },
+    "sup.select_one": {
+        "zh": "请先在列表中选择至少一个同伴。",
+        "ja": "リストから少なくとも1人選択してください。",
+        "en": "Please select at least one partner in the list.",
+    },
+    "sup.err_no_unit": {"zh": "未选中单位", "ja": "ユニット未選択", "en": "No unit selected"},
+    "sup.err_no_person": {"zh": "该单位无角色数据", "ja": "キャラクターデータがありません", "en": "Unit has no character data"},
+    "sup.err_no_data": {
+        "zh": "未读取到支援数据（请先加载存档进入游戏）",
+        "ja": "支援データ未読込（先にセーブデータを読み込んでください）",
+        "en": "Support data not loaded (please load a save in-game first)",
+    },
+    "sup.err_empty": {"zh": "当前支援表为空", "ja": "支援テーブルが空です", "en": "Support table is empty"},
+    "sup.err_bad_size": {
+        "zh": "支援表大小异常 ({size})",
+        "ja": "支援テーブルサイズ異常 ({size})",
+        "en": "Invalid support table size ({size})",
+    },
+    "sup.err_read_fail": {
+        "zh": "读取支援表内存失败",
+        "ja": "支援テーブルのメモリ読込に失敗しました",
+        "en": "Failed to read support table memory",
+    },
+    "sup.not_in_party": {"zh": "未在队", "ja": "未加入", "en": "Not in Party"},
+
+    # Custom Encounter Panel
+    "ce.win_title": {
+        "zh": "FEFW 自定义遭遇战 - 外部选敌菜单",
+        "ja": "FEFW カスタム遭遇戦 - 外部敵選択メニュー",
+        "en": "FEFW Custom Encounter - Enemy Selector",
+    },
+    "ce.not_attached": {"zh": "未连接游戏", "ja": "ゲーム未接続", "en": "Not Attached"},
+    "ce.attach_refresh": {"zh": "连接 / 刷新状态", "ja": "接続 / 状態更新", "en": "Attach / Refresh"},
+    "ce.ctrl_frame": {
+        "zh": "遭遇战控制 [需要Mod: CustomEncounter]",
+        "ja": "遭遇戦制御 [Mod: CustomEncounter]",
+        "en": "Encounter Control [Mod: CustomEncounter]",
+    },
+    "ce.trace_log": {"zh": "记录日志 (fefw.log)", "ja": "ログ記録 (fefw.log)", "en": "Write Log (fefw.log)"},
+    "ce.mode_all": {"zh": "替换全部敌军", "ja": "全敵軍を置換", "en": "Replace All Enemies"},
+    "ce.mode_first": {"zh": "仅替换第1个敌军", "ja": "最初の1体のみ置換", "en": "Replace 1st Enemy Only"},
+    "ce.level_lbl": {"zh": "等级(0=沿用原级):", "ja": "Lv(0=元レベル維持):", "en": "Level (0=Keep Orig.):"},
+    "ce.no_sel": {"zh": "当前未选择敌人", "ja": "敵が未選択です", "en": "No enemy selected"},
+    "ce.apply_enable": {"zh": "应用并启用", "ja": "適用して有効化", "en": "Apply & Enable"},
+    "ce.disable_restore": {"zh": "停用(恢复原版)", "ja": "無効化(元に戻す)", "en": "Disable (Restore)"},
+    "ce.search_lbl": {
+        "zh": "搜索角色/敌人 (名称 / PID / 兵种):",
+        "ja": "キャラ/敵検索 (名前 / PID / 兵種):",
+        "en": "Search (Name / PID / Class):",
+    },
+    "ce.lang_lbl": {"zh": "语言:", "ja": "言語:", "en": "Lang:"},
+    "ce.click_to_load": {"zh": "点击标签页加载...", "ja": "タブを開いて読込...", "en": "Click tab to load..."},
+    "ce.loading_data": {"zh": "正在加载角色与装备...", "ja": "キャラと装備を読込中...", "en": "Loading characters & gear..."},
+    "ce.count_all": {"zh": "共 {total} 项", "ja": "全 {total} 件", "en": "{total} total"},
+    "ce.count_match": {"zh": "匹配 {matched} / {total} 项", "ja": "{matched} / {total} 件一致", "en": "{matched} / {total} matched"},
+    "ce.col_name": {"zh": "名称", "ja": "名前", "en": "Name"},
+    "ce.col_job": {"zh": "默认兵种", "ja": "兵種", "en": "Class"},
+    "ce.col_equip": {"zh": "剧情原配装备(自动携带)", "ja": "初期装備(自動装備)", "en": "Default Gear"},
+    "ce.equip_fmt": {"zh": " | 装备: {eq}", "ja": " | 装備: {eq}", "en": " | Gear: {eq}"},
+    "ce.equip_default": {"zh": " | (使用角色默认装备)", "ja": " | (キャラ標準装備)", "en": " | (Default Gear)"},
+    "ce.selected_fmt": {"zh": "已选敌人: {name}{eq}", "ja": "選択中の敵: {name}{eq}", "en": "Selected: {name}{eq}"},
+    "ce.status_idle": {"zh": "空闲", "ja": "待機中", "en": "Idle"},
+    "ce.status_full": {"zh": "完整替换(职业/数值/装备)", "ja": "完全置換(兵種/能力/装備)", "en": "Full Replace (Class/Stats/Gear)"},
+    "ce.status_no_pid": {"zh": "未找到PID", "ja": "PID未検出", "en": "PID Not Found"},
+    "ce.status_char_only": {"zh": "仅替换角色", "ja": "キャラのみ置換", "en": "Character Only"},
+    "ce.state_on": {"zh": "已启用", "ja": "有効", "en": "Enabled"},
+    "ce.state_off": {"zh": "未启用", "ja": "無効", "en": "Disabled"},
+    "ce.stats_fmt": {
+        "zh": "{state} | 已替换: {cnt} 次 | 状态: {st}",
+        "ja": "{state} | 置換回数: {cnt} | 状態: {st}",
+        "en": "{state} | Replaced: {cnt} | Status: {st}",
+    },
+    "ce.no_mod_dll": {
+        "zh": "未加载 fefw_trainer_mods.dll",
+        "ja": "fefw_trainer_mods.dll 未読込",
+        "en": "fefw_trainer_mods.dll not loaded",
+    },
+    "ce.select_enemy_first": {
+        "zh": "请先在列表中选择一个敌人",
+        "ja": "先にリストから敵を選択してください",
+        "en": "Please select an enemy from the list first.",
+    },
+    "ce.eq_cnt": {"zh": ", 原配装备={cnt}件", "ja": ", 初期装備={cnt}個", "en": ", gear={cnt}"},
+    "ce.enabled_msg": {
+        "zh": "已启用替换: lv={lv}, target={pid}{eq_info}",
+        "ja": "置換を有効化: lv={lv}, target={pid}{eq_info}",
+        "en": "Enabled replacement: lv={lv}, target={pid}{eq_info}",
+    },
+    "ce.enabled_short": {"zh": "已启用替换", "ja": "置換有効", "en": "Enabled"},
+    "ce.disabled_msg": {
+        "zh": "已停用自定义敌人替换（已恢复原版）",
+        "ja": "カスタム敵置換を無効化しました（元に戻しました）",
+        "en": "Disabled custom enemy replacement (restored).",
+    },
+    "ce.disabled_short": {"zh": "已停用", "ja": "無効化", "en": "Disabled"},
+    "ce.write_fail_msg": {
+        "zh": "写入失败，请点击“连接 / 刷新状态”重试",
+        "ja": "書込失敗。「接続 / 状態更新」を押して再試行してください",
+        "en": "Write failed. Click 'Attach / Refresh' and retry.",
+    },
+    "ce.write_fail_short": {"zh": "写入失败", "ja": "書込失敗", "en": "Write Failed"},
+    "ce.write_fail_dlg": {
+        "zh": "写入 fefw_trainer_mods.dll 失败，请确认游戏与 Mod 状态。",
+        "ja": "fefw_trainer_mods.dll への書込に失敗しました。ゲームとModの状態を確認してください。",
+        "en": "Failed to write to fefw_trainer_mods.dll. Check game and mod status.",
+    },
+    "ce.link_no_proc": {
+        "zh": "未找到运行中的 fefw.exe（请先启动游戏）",
+        "ja": "実行中の fefw.exe が見つかりません（先にゲームを起動してください）",
+        "en": "Running fefw.exe not found (launch game first)",
+    },
+    "ce.link_open_fail": {
+        "zh": "无法打开 fefw.exe 进程",
+        "ja": "fefw.exe プロセスを開けません",
+        "en": "Unable to open fefw.exe process",
+    },
+    "ce.link_no_mod": {
+        "zh": "游戏已运行，但未加载 {dll}",
+        "ja": "ゲーム起動中ですが {dll} が読み込まれていません",
+        "en": "Game running, but {dll} is not loaded",
+    },
+    "ce.link_read_fail": {
+        "zh": "读取模块内存失败",
+        "ja": "モジュールメモリの読込に失敗しました",
+        "en": "Failed to read module memory",
+    },
+    "ce.link_ok_v2": {
+        "zh": "已连接 fefw.exe (PID={pid}) v2(支持原配武器) @ {addr}",
+        "ja": "fefw.exe に接続 (PID={pid}) v2(初期装備対応) @ {addr}",
+        "en": "Attached fefw.exe (PID={pid}) v2 (Gear supported) @ {addr}",
+    },
+    "ce.link_ok_v1": {
+        "zh": "已连接 fefw.exe (PID={pid}) v1(重启游戏后启用原配武器) @ {addr}",
+        "ja": "fefw.exe に接続 (PID={pid}) v1(再起動で初期装備有効) @ {addr}",
+        "en": "Attached fefw.exe (PID={pid}) v1 (Restart for gear support) @ {addr}",
+    },
+    "ce.link_no_sig": {
+        "zh": "未找到 ControlBlock 签名",
+        "ja": "ControlBlock シグネチャが見つかりません",
+        "en": "ControlBlock signature not found",
+    },
+}
