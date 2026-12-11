@@ -4,10 +4,12 @@ FEFW 自定义遭遇战外部选敌菜单 (配合 mods/CustomEncounter 使用)
 从本地 RomFS 的 Person.bin + CNzh/Person.msbt.zst 读取全角色/敌人列表，
 通过 ControlBlock 实时控制 custom_encounter.dll。
 """
+import configparser
 import ctypes
 import ctypes.wintypes as wt
 from pathlib import Path
 import struct
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -17,9 +19,14 @@ except ImportError:
     zstandard = None
 
 ROOT = Path(__file__).resolve().parent.parent
-PERSON_BIN = ROOT / "nup_dump" / "updates" / "131072" / "romfs" / "GameData" / "Person.bin"
-PERSON_MSBT = ROOT / "nup_dump" / "updates" / "131072" / "romfs" / "Msg" / "CNzh" / "Person.msbt.zst"
-DISPOS_DIR = ROOT / "nup_dump" / "updates" / "131072" / "romfs" / "GameData" / "Dispos"
+ROMFS = ROOT / "nup_dump" / "updates" / "131072" / "romfs"
+PERSON_BIN = ROMFS / "GameData" / "Person.bin"
+JOB_BIN = ROMFS / "GameData" / "Job.bin"
+ITEM_BIN = ROMFS / "GameData" / "Item.bin"
+MSG_DIR = ROMFS / "Msg"
+PERSON_MSBT = MSG_DIR / "CNzh" / "Person.msbt.zst"
+DISPOS_DIR = ROMFS / "GameData" / "Dispos"
+LANG_LABELS = {"中文": "zh", "English": "en", "日本語": "ja"}
 
 TARGET_DLL = "custom_encounter.dll"
 CTRL_MAGIC = 0x434E4543  # 'CENC'
@@ -142,12 +149,100 @@ def load_dispos_items() -> dict[str, list[str]]:
     return pid_items
 
 
-def load_persons() -> list[tuple[str, str, str]]:
-    """Return list of (cn_name, pid, jid) from Person.bin + Person.msbt.zst."""
+def detect_ui_language() -> str:
+    """Detect preferred UI language ('zh', 'en', or 'ja') from fefw.ini or Windows UI locale."""
+    ini_path = ROOT / "fefw.ini"
+    ui_lang = ""
+    if ini_path.is_file():
+        cp = configparser.ConfigParser()
+        try:
+            cp.read(ini_path, encoding="utf-8")
+            ui_lang = cp.get("gfx", "ui_language", fallback="").strip().lower()
+        except Exception:
+            pass
+    if ui_lang in ("zh", "zh-cn", "zh_cn", "zh-hans", "cn", "zh-tw", "zh_tw", "tw"):
+        return "zh"
+    if ui_lang in ("en", "en-us", "en_us", "en-gb", "en_gb"):
+        return "en"
+    if ui_lang in ("ja", "ja-jp", "ja_jp", "jp"):
+        return "ja"
+    try:
+        primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
+        if primary == 0x11:
+            return "ja"
+        if primary == 0x09:
+            return "en"
+        if primary == 0x04:
+            return "zh"
+    except Exception:
+        pass
+    return "zh"
+
+
+def _load_lang_msbts(filename: str) -> dict[str, dict[str, str]]:
+    en_path = MSG_DIR / "USen" / filename
+    if not en_path.exists():
+        en_path = MSG_DIR / "EUen" / filename
+    return {
+        "zh": load_msbt(MSG_DIR / "CNzh" / filename),
+        "en": load_msbt(en_path),
+        "ja": load_msbt(MSG_DIR / "JPja" / filename),
+    }
+
+
+def _load_bin_localized_names(
+    bin_path: Path,
+    none_marker: bytes,
+    prefix: str,
+    stride: int,
+    m_delta: int,
+    msbt_filename: str,
+) -> dict[str, dict[str, str]]:
+    """Map ID (e.g. JID_.../IID_...) -> {'zh': ..., 'en': ..., 'ja': ...}."""
+    if not bin_path.exists():
+        return {}
+    data = bin_path.read_bytes()
+    file_sz = len(data)
+    p_none = data.find(none_marker)
+    if p_none < 0:
+        return {}
+    off_none = data.find(struct.pack("<Q", p_none - 0x20), 0x20)
+    if off_none < 0:
+        return {}
+
+    msbts = _load_lang_msbts(msbt_filename)
+
+    def read_str(rel: int) -> str:
+        if rel <= 0 or 0x20 + rel >= file_sz:
+            return ""
+        ed = data.find(b"\x00", 0x20 + rel)
+        if ed < 0 or ed - (0x20 + rel) > 128:
+            return ""
+        return data[0x20 + rel:ed].decode("utf-8", "replace")
+
+    out: dict[str, dict[str, str]] = {}
+    pos = off_none
+    while pos + stride <= file_sz:
+        key_id = read_str(struct.unpack_from("<Q", data, pos)[0])
+        if not key_id.startswith(prefix):
+            break
+        m_key = read_str(struct.unpack_from("<Q", data, pos + m_delta)[0])
+        if key_id != none_marker.rstrip(b"\x00").decode("utf-8", "replace") and m_key:
+            out[key_id] = {
+                "zh": msbts["zh"].get(m_key, ""),
+                "en": msbts["en"].get(m_key, ""),
+                "ja": msbts["ja"].get(m_key, ""),
+            }
+        pos += stride
+    return out
+
+
+def load_persons() -> list[tuple[dict[str, str], str, str]]:
+    """Return list of (names_by_lang, pid, jid) from Person.bin + Person.msbt.zst."""
     if not PERSON_BIN.exists():
         return []
     data = PERSON_BIN.read_bytes()
-    msbt = load_msbt(PERSON_MSBT)
+    msbts = _load_lang_msbts("Person.msbt.zst")
     file_sz = len(data)
     # Locate PID_無し struct start
     p_none = data.find(b"PID_\xe7\x84\xa1\xe3\x81\x97\x00")
@@ -179,10 +274,72 @@ def load_persons() -> list[tuple[str, str, str]]:
             mpid = read_str(struct.unpack_from("<Q", data, pos + 0x40)[0])
             eng = read_str(struct.unpack_from("<Q", data, pos + 0x48)[0])
             jid = read_str(struct.unpack_from("<Q", data, pos + 0x58)[0])
-            cn = msbt.get(mpid, "") or eng or pid[4:]
-            items.append((cn, pid, jid))
+            fallback = eng or pid[4:]
+            names = {
+                "zh": msbts["zh"].get(mpid, "") or fallback,
+                "en": msbts["en"].get(mpid, "") or fallback,
+                "ja": msbts["ja"].get(mpid, "") or fallback,
+            }
+            items.append((names, pid, jid))
         pos += stride
     return items
+
+
+def load_job_names() -> dict[str, dict[str, str]]:
+    return _load_bin_localized_names(
+        JOB_BIN, b"JID_\xe7\x84\xa1\xe3\x81\x97\x00", "JID_", 0x230, 0x18, "Job.msbt.zst"
+    )
+
+
+def load_item_names() -> dict[str, dict[str, str]]:
+    return _load_bin_localized_names(
+        ITEM_BIN, b"IID_\xe7\x84\xa1\xe3\x81\x97\x00", "IID_", 0x1C8, 0x18, "Item.msbt.zst"
+    )
+
+
+def unpack_ctrl_v1(raw: bytes | None):
+    if not raw or len(raw) < CTRL_SIZE_V1:
+        return None
+    vals = struct.unpack(CTRL_FMT_V1, raw[:CTRL_SIZE_V1])
+    if vals[0] != CTRL_MAGIC:
+        return None
+    pid_str = vals[9].split(b"\x00", 1)[0].decode("utf-8", "replace")
+    return {
+        "enabled": vals[3], "mode": vals[4], "trace": vals[5],
+        "replace_count": vals[6], "last_status": vals[7],
+        "level_override": vals[8], "target_pid": pid_str,
+    }
+
+
+def pack_ctrl(
+    ver: int,
+    enabled: int,
+    mode: int,
+    trace: int,
+    replace_count: int,
+    level_override: int,
+    target_pid: str,
+    target_iids: list[str] | None = None,
+) -> bytes:
+    pid_bytes = target_pid.encode("utf-8")[:95]
+    if ver >= 2:
+        iids = list(target_iids or [])[:5]
+        while len(iids) < 5:
+            iids.append("")
+        iid_bytes = [s.encode("utf-8")[:95] for s in iids]
+        return struct.pack(
+            CTRL_FMT_V2,
+            CTRL_MAGIC, 2, CTRL_SIZE_V2,
+            enabled, mode, trace,
+            replace_count, 0, level_override, pid_bytes,
+            *iid_bytes,
+        )
+    return struct.pack(
+        CTRL_FMT_V1,
+        CTRL_MAGIC, 1, CTRL_SIZE_V1,
+        enabled, mode, trace,
+        replace_count, 0, level_override, pid_bytes,
+    )
 
 
 class MemoryLink:
@@ -280,18 +437,7 @@ class MemoryLink:
     def read_ctrl(self):
         if not self.ctrl_addr:
             return None
-        raw = self.read_bytes(self.ctrl_addr, CTRL_SIZE_V1)
-        if not raw:
-            return None
-        vals = struct.unpack(CTRL_FMT_V1, raw)
-        if vals[0] != CTRL_MAGIC:
-            return None
-        pid_str = vals[9].split(b"\x00", 1)[0].decode("utf-8", "replace")
-        return {
-            "enabled": vals[3], "mode": vals[4], "trace": vals[5],
-            "replace_count": vals[6], "last_status": vals[7],
-            "level_override": vals[8], "target_pid": pid_str,
-        }
+        return unpack_ctrl_v1(self.read_bytes(self.ctrl_addr, CTRL_SIZE_V1))
 
     def write_ctrl(self, enabled: int, mode: int, trace: int, level_override: int, target_pid: str, target_iids: list[str] | None = None) -> bool:
         if not self.ctrl_addr:
@@ -299,46 +445,71 @@ class MemoryLink:
         cur = self.read_ctrl()
         if not cur:
             return False
-        pid_bytes = target_pid.encode("utf-8")[:95]
-        if self.ctrl_ver >= 2:
-            iids = list(target_iids or [])[:5]
-            while len(iids) < 5:
-                iids.append("")
-            iid_bytes = [s.encode("utf-8")[:95] for s in iids]
-            raw = struct.pack(
-                CTRL_FMT_V2,
-                CTRL_MAGIC, 2, CTRL_SIZE_V2,
-                enabled, mode, trace,
-                cur["replace_count"], 0, level_override, pid_bytes,
-                *iid_bytes,
-            )
-        else:
-            raw = struct.pack(
-                CTRL_FMT_V1,
-                CTRL_MAGIC, 1, CTRL_SIZE_V1,
-                enabled, mode, trace,
-                cur["replace_count"], 0, level_override, pid_bytes,
-            )
+        raw = pack_ctrl(
+            self.ctrl_ver, enabled, mode, trace,
+            cur["replace_count"], level_override, target_pid, target_iids,
+        )
         return self.write_bytes(self.ctrl_addr, raw)
 
 
-class App(tk.Tk):
-    def __init__(self):
-        super().__init__()
-        self.title("FEFW 自定义遭遇战 - 外部选敌菜单")
-        self.geometry("900x580")
-        self.link = MemoryLink()
-        self.all_persons = load_persons()
-        self.dispos_items = load_dispos_items()
-        self.filtered = list(self.all_persons)
+class CustomEncounterPanel(ttk.Frame):
+    """可嵌入金手指或独立运行的自定义遭遇战选敌面板。"""
 
-        top = ttk.Frame(self, padding=8)
-        top.pack(fill="x")
+    STATUS_MAP = {
+        0: "空闲",
+        1: "完整替换(职业/数值/装备)",
+        2: "未找到PID",
+        3: "仅替换角色",
+    }
+
+    def __init__(
+        self,
+        parent,
+        link=None,
+        auto_poll: bool = True,
+        lazy_load: bool = False,
+        show_attach_bar: bool = True,
+        lang_var: tk.StringVar | None = None,
+    ):
+        super().__init__(parent)
+        self.link = link if link is not None else MemoryLink()
+        self.auto_poll = auto_poll
+        self.show_attach_bar = show_attach_bar
+        if lang_var is not None:
+            self.lang_var = lang_var
+        else:
+            init_lang = detect_ui_language()
+            init_label = next((k for k, v in LANG_LABELS.items() if v == init_lang), "中文")
+            self.lang_var = tk.StringVar(value=init_label)
+        self.all_persons: list[tuple[dict[str, str], str, str]] = []
+        self.person_names_by_pid: dict[str, dict[str, str]] = {}
+        self.job_names: dict[str, dict[str, str]] = {}
+        self.item_names: dict[str, dict[str, str]] = {}
+        self.dispos_items: dict[str, list[str]] = {}
+        self.filtered: list[tuple[dict[str, str], str, str]] = []
+        self._data_loaded = False
+        self._data_loading = False
+        self._synced_pid = None
+
+        self._build_ui()
+        self.lang_var.trace_add("write", lambda *_: self._on_lang_changed())
+        if lazy_load:
+            self.count_var.set("点击标签页加载...")
+        else:
+            self.ensure_data_loaded()
+        if self.auto_poll:
+            self.after(500, self.do_attach)
+            self.after(1500, self.poll_status)
+
+    def _build_ui(self):
         self.status_var = tk.StringVar(value="未连接游戏")
-        ttk.Label(top, textvariable=self.status_var).pack(side="left")
-        ttk.Button(top, text="连接游戏", command=self.do_attach).pack(side="right")
+        if self.show_attach_bar:
+            top = ttk.Frame(self, padding=(8, 6, 8, 2))
+            top.pack(fill="x")
+            ttk.Label(top, textvariable=self.status_var).pack(side="left")
+            ttk.Button(top, text="连接 / 刷新状态", command=self.do_attach).pack(side="right")
 
-        ctrl = ttk.LabelFrame(self, text="遭遇战控制", padding=8)
+        ctrl = ttk.LabelFrame(self, text="遭遇战控制 [需要Mod: CustomEncounter]", padding=8)
         ctrl.pack(fill="x", padx=8, pady=4)
         self.enabled_var = tk.BooleanVar(value=False)
         self.trace_var = tk.BooleanVar(value=True)
@@ -351,55 +522,168 @@ class App(tk.Tk):
         lv_f = ttk.Frame(ctrl)
         lv_f.grid(row=1, column=2, sticky="w", padx=4)
         ttk.Label(lv_f, text="等级(0=沿用原级):").pack(side="left")
-        ttk.Entry(lv_f, textvariable=self.level_var, width=5).pack(side="left", padx=4)
+        ttk.Entry(lv_f, textvariable=self.level_var, width=5, justify="center").pack(side="left", padx=4)
 
         self.sel_var = tk.StringVar(value="当前未选择敌人")
-        ttk.Label(ctrl, textvariable=self.sel_var, foreground="#0b5394").grid(row=2, column=0, columnspan=2, sticky="w", padx=4, pady=(4, 0))
+        ttk.Label(ctrl, textvariable=self.sel_var, foreground="#0b5394").grid(
+            row=2, column=0, columnspan=2, sticky="w", padx=4, pady=(4, 0)
+        )
         self.stats_var = tk.StringVar(value="已替换: 0 次 | 状态: 空闲")
-        ttk.Label(ctrl, textvariable=self.stats_var).grid(row=2, column=2, sticky="e", padx=4)
-        ttk.Button(ctrl, text="应用到游戏", command=self.apply_ctrl).grid(row=0, column=2, padx=8, sticky="e")
+        ttk.Label(ctrl, textvariable=self.stats_var).grid(row=2, column=2, sticky="e", padx=4, pady=(4, 0))
+        btn_f = ttk.Frame(ctrl)
+        btn_f.grid(row=0, column=2, padx=4, sticky="e")
+        self.lbl_hook_status = ttk.Label(btn_f, text="Hook 未连接", foreground="#666666")
+        if not self.show_attach_bar:
+            self.lbl_hook_status.pack(side="left", padx=(0, 8))
+        ttk.Button(btn_f, text="应用到游戏", command=self.apply_ctrl).pack(side="left")
         ctrl.columnconfigure(2, weight=1)
 
         search_f = ttk.Frame(self, padding=(8, 4))
         search_f.pack(fill="x")
-        ttk.Label(search_f, text="搜索角色/敌人 (中文名 / PID / 兵种):").pack(side="left")
+        ttk.Label(search_f, text="搜索角色/敌人 (名称 / PID / 兵种):").pack(side="left")
         self.query_var = tk.StringVar()
         self.query_var.trace_add("write", lambda *_: self.refresh_list())
         ttk.Entry(search_f, textvariable=self.query_var).pack(side="left", fill="x", expand=True, padx=6)
-        ttk.Label(search_f, text=f"共 {len(self.all_persons)} 项").pack(side="right")
+        ttk.Label(search_f, text="语言:").pack(side="left", padx=(4, 2))
+        ttk.Combobox(
+            search_f,
+            textvariable=self.lang_var,
+            values=list(LANG_LABELS.keys()),
+            state="readonly",
+            width=8,
+        ).pack(side="left", padx=(0, 6))
+        self.count_var = tk.StringVar(value="共 0 项")
+        ttk.Label(search_f, textvariable=self.count_var).pack(side="right")
 
+        tree_f = ttk.Frame(self)
+        tree_f.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         cols = ("cn", "pid", "jid", "equip")
-        self.tree = ttk.Treeview(self, columns=cols, show="headings", selectmode="browse")
-        self.tree.heading("cn", text="名称")
-        self.tree.heading("pid", text="PID")
-        self.tree.heading("jid", text="默认兵种")
-        self.tree.heading("equip", text="剧情原配装备(自动携带)")
-        self.tree.column("cn", width=140)
-        self.tree.column("pid", width=250)
-        self.tree.column("jid", width=170)
-        self.tree.column("equip", width=300)
-        sb = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        self.tree = ttk.Treeview(tree_f, columns=cols, show="headings", selectmode="browse")
+        self._apply_tree_headings()
+        self.tree.column("cn", width=130)
+        self.tree.column("pid", width=230)
+        self.tree.column("jid", width=155)
+        self.tree.column("equip", width=240)
+        sb = ttk.Scrollbar(tree_f, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
-        sb.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
 
         self.selected_pid = ""
         self.tree.bind("<<TreeviewSelect>>", self.on_select)
         self.tree.bind("<Double-1>", lambda *_: self.apply_ctrl())
+
+    def ensure_data_loaded(self):
+        if self._data_loaded or self._data_loading:
+            return
+        self._data_loading = True
+        self.count_var.set("正在加载角色与装备...")
+
+        def worker():
+            persons = load_persons()
+            dispos = load_dispos_items()
+            jobs = load_job_names()
+            items = load_item_names()
+            try:
+                self.after(0, lambda: self._on_data_loaded(persons, dispos, jobs, items))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _current_lang(self) -> str:
+        return LANG_LABELS.get(self.lang_var.get(), "zh")
+
+    def _apply_tree_headings(self):
+        lang = self._current_lang()
+        heads = {
+            "zh": ("名称", "默认兵种", "剧情原配装备(自动携带)"),
+            "en": ("Name", "Class", "Default Gear"),
+            "ja": ("名前", "兵種", "初期装備"),
+        }.get(lang, ("名称", "默认兵种", "剧情原配装备(自动携带)"))
+        self.tree.heading("cn", text=heads[0])
+        self.tree.heading("pid", text="PID")
+        self.tree.heading("jid", text=heads[1])
+        self.tree.heading("equip", text=heads[2])
+
+    def _on_lang_changed(self):
+        self._apply_tree_headings()
         self.refresh_list()
-        self.after(500, self.do_attach)
-        self.after(1500, self.poll_status)
+        if self.selected_pid:
+            self._update_selected_label(self.selected_pid)
+
+    def _on_data_loaded(
+        self,
+        persons: list[tuple[dict[str, str], str, str]],
+        dispos: dict[str, list[str]],
+        jobs: dict[str, dict[str, str]],
+        items: dict[str, dict[str, str]],
+    ):
+        self.all_persons = persons
+        self.person_names_by_pid = {pid: names for names, pid, _ in persons}
+        self.dispos_items = dispos
+        self.job_names = jobs
+        self.item_names = items
+        self._data_loaded = True
+        self._data_loading = False
+        self.refresh_list()
+        if self.selected_pid:
+            self._update_selected_label(self.selected_pid)
+
+    def _loc_from_map(self, mapping: dict[str, dict[str, str]], key: str, fallback: str) -> str:
+        entry = mapping.get(key)
+        if entry:
+            lang = self._current_lang()
+            val = entry.get(lang) or entry.get("ja") or entry.get("en") or entry.get("zh")
+            if val:
+                return val
+        return fallback
+
+    def _loc_person_name(self, pid: str) -> str:
+        return self._loc_from_map(self.person_names_by_pid, pid, pid)
+
+    def _loc_job_name(self, jid: str) -> str:
+        return self._loc_from_map(self.job_names, jid, jid)
+
+    def _loc_equip_text(self, pid: str) -> str:
+        iids = self.dispos_items.get(pid, [])
+        return ", ".join(self._loc_from_map(self.item_names, iid, iid[4:]) for iid in iids)
+
+    def _update_selected_label(self, pid: str):
+        name = self._loc_person_name(pid)
+        eq = self._loc_equip_text(pid)
+        eq_txt = f" | 装备: {eq}" if eq else " | (使用角色默认装备)"
+        name_txt = f"{name} ({pid})" if name and name != pid else pid
+        self.sel_var.set(f"已选敌人: {name_txt}{eq_txt}")
 
     def refresh_list(self):
+        if not self._data_loaded:
+            return
         q = self.query_var.get().strip().lower()
+        lang = self._current_lang()
         self.tree.delete(*self.tree.get_children())
-        self.filtered = [
-            it for it in self.all_persons
-            if not q or q in it[0].lower() or q in it[1].lower() or q in it[2].lower()
-        ]
-        for cn, pid, jid in self.filtered[:500]:
-            eq = ", ".join(s[4:] for s in self.dispos_items.get(pid, []))
-            self.tree.insert("", "end", values=(cn, pid, jid, eq))
+        if not q:
+            self.filtered = list(self.all_persons)
+        else:
+            self.filtered = []
+            for names, pid, jid in self.all_persons:
+                j_entry = self.job_names.get(jid) or {}
+                if (
+                    q in pid.lower()
+                    or q in jid.lower()
+                    or any(q in v.lower() for v in names.values() if v)
+                    or any(q in v.lower() for v in j_entry.values() if v)
+                ):
+                    self.filtered.append((names, pid, jid))
+        for names, pid, jid in self.filtered[:500]:
+            disp_name = names.get(lang) or names.get("ja") or names.get("en") or names.get("zh") or pid
+            disp_job = self._loc_job_name(jid)
+            eq = self._loc_equip_text(pid)
+            self.tree.insert("", "end", values=(disp_name, pid, disp_job, eq))
+        if len(self.filtered) == len(self.all_persons):
+            self.count_var.set(f"共 {len(self.all_persons)} 项")
+        else:
+            self.count_var.set(f"匹配 {len(self.filtered)} / {len(self.all_persons)} 项")
 
     def on_select(self, _evt=None):
         sel = self.tree.selection()
@@ -412,19 +696,66 @@ class App(tk.Tk):
         eq_txt = f" | 装备: {eq}" if eq else " | (使用角色默认装备)"
         self.sel_var.set(f"已选敌人: {cn} ({pid}){eq_txt}")
 
+    def _sync_ui_from_ctrl(self, st: dict):
+        self.enabled_var.set(bool(st["enabled"]))
+        self.mode_var.set(st["mode"])
+        self.trace_var.set(bool(st["trace"]))
+        self.level_var.set(str(st["level_override"]))
+        if st["target_pid"]:
+            self.selected_pid = st["target_pid"]
+            self._update_selected_label(st["target_pid"])
+
+    def _update_stats_from_ctrl(self, st: dict):
+        status_txt = self.STATUS_MAP.get(st["last_status"], str(st["last_status"]))
+        self.stats_var.set(f"已替换: {st['replace_count']} 次 | 状态: {status_txt}")
+
     def do_attach(self):
         ok, msg = self.link.attach()
         self.status_var.set(msg)
         if ok:
+            self._synced_pid = self.link.pid
             st = self.link.read_ctrl()
             if st:
-                self.enabled_var.set(bool(st["enabled"]))
-                self.mode_var.set(st["mode"])
-                self.trace_var.set(bool(st["trace"]))
-                self.level_var.set(str(st["level_override"]))
-                if st["target_pid"]:
-                    self.selected_pid = st["target_pid"]
-                    self.sel_var.set(f"游戏当前目标: {st['target_pid']}")
+                self._sync_ui_from_ctrl(st)
+                self._update_stats_from_ctrl(st)
+        else:
+            self._synced_pid = None
+
+    def _set_hook_label(self, text: str, color: str):
+        if not self.show_attach_bar:
+            self.lbl_hook_status.config(text=text, foreground=color)
+
+    def sync_from_trainer(self, game_attached: bool):
+        """供主金手指在轮询帧中同步连接状态与替换统计，避免重复抓取进程。"""
+        if not game_attached:
+            self.link.close()
+            self._synced_pid = None
+            self.status_var.set("未检测到 fefw.exe（请先启动游戏）")
+            self._set_hook_label("Hook 未连接", "#666666")
+            self.stats_var.set("已替换: 0 次 | 状态: 空闲")
+            return
+        if not self.link.ctrl_addr or self._synced_pid != self.link.pid:
+            ok, msg = self.link.attach()
+            self.status_var.set(msg)
+            if not ok:
+                self._synced_pid = None
+                self._set_hook_label("未加载 custom_encounter.dll", "#b00020")
+                return
+            self._synced_pid = self.link.pid
+            self._set_hook_label("Hook 已连接", "#137333")
+            st = self.link.read_ctrl()
+            if st:
+                self._sync_ui_from_ctrl(st)
+                self._update_stats_from_ctrl(st)
+            return
+        self._set_hook_label("Hook 已连接", "#137333")
+        st = self.link.read_ctrl()
+        if st:
+            self._update_stats_from_ctrl(st)
+        else:
+            self.link.close()
+            self._synced_pid = None
+            self._set_hook_label("Hook 未连接", "#666666")
 
     def apply_ctrl(self):
         if not self.link.ctrl_addr:
@@ -450,17 +781,31 @@ class App(tk.Tk):
         )
         if ok:
             eq_info = f", 原配装备={len(iids)}件" if iids else ""
-            self.status_var.set(f"已写入游戏: enabled={int(self.enabled_var.get())}, lv={lv}, target={self.selected_pid}{eq_info}")
+            self.status_var.set(
+                f"已写入游戏: enabled={int(self.enabled_var.get())}, lv={lv}, target={self.selected_pid}{eq_info}"
+            )
+            self._set_hook_label("已写入游戏", "#137333")
         else:
-            self.status_var.set("写入失败，请点击“连接游戏”重试")
+            self.status_var.set("写入失败，请点击“连接 / 刷新状态”重试")
+            if not self.show_attach_bar:
+                self._set_hook_label("写入失败", "#b00020")
+                messagebox.showerror("错误", "写入 custom_encounter.dll 失败，请确认游戏与 Mod 状态。")
 
     def poll_status(self):
         if self.link.ctrl_addr:
             st = self.link.read_ctrl()
             if st:
-                status_map = {0: "空闲", 1: "完整替换(职业/数值/装备)", 2: "未找到PID", 3: "仅替换角色"}
-                self.stats_var.set(f"已替换: {st['replace_count']} 次 | 状态: {status_map.get(st['last_status'], st['last_status'])}")
+                self._update_stats_from_ctrl(st)
         self.after(1000, self.poll_status)
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("FEFW 自定义遭遇战 - 外部选敌菜单")
+        self.geometry("900x580")
+        panel = CustomEncounterPanel(self, link=MemoryLink(), auto_poll=True, lazy_load=False)
+        panel.pack(fill="both", expand=True)
 
 
 if __name__ == "__main__":

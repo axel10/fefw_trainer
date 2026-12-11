@@ -13,6 +13,14 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+from custom_encounter_menu import (
+    CTRL_MAGIC as CE_CTRL_MAGIC,
+    CTRL_SIZE_V1 as CE_CTRL_SIZE_V1,
+    CustomEncounterPanel,
+    pack_ctrl as ce_pack_ctrl,
+    unpack_ctrl_v1 as ce_unpack_ctrl_v1,
+)
+
 # Windows API constants
 PROCESS_VM_READ = 0x0010
 PROCESS_VM_WRITE = 0x0020
@@ -32,6 +40,8 @@ EXP_MASTERY_MULT_DLL = "exp_mastery_mult.dll"
 EXP_MASTERY_MULT_MAGIC = 0x544D4D45  # 'EMMT'
 LEVEL_UP_CTRL_DLL = "level_up_reroll.dll"
 LEVEL_UP_CTRL_MAGIC = 0x4352554C  # 'LURC'
+CUSTOM_ENCOUNT_DLL = "custom_encounter.dll"
+CUSTOM_ENCOUNT_EXPORT = "g_custom_encount_ctrl"
 
 # Guest memory offsets (from fefw-recomp / CoreMods)
 MAIN_BASE = 0x7100000000
@@ -69,15 +79,32 @@ DIVINE_SAND_LOCK_VAL = 100
 UNIT_STRIDE = 0x8B0
 UNIT_COUNT = 250
 OFF_UNIT_PERSON = 0x188
-OFF_UNIT_FLAGS = 0x1A0   # uint32_t (bit 0 + bit 24: acted/wait)
+OFF_UNIT_JOB = 0x190            # JobData*
+OFF_UNIT_JOB_ALT = 0x198        # JobData* (override / temp)
+OFF_UNIT_FLAGS = 0x1A0          # uint32_t (bit 0 + bit 24: acted/wait)
 OFF_UNIT_FORCE = 0x1B8
-OFF_UNIT_STATS = 0x1D4   # int16_t[9]
+OFF_UNIT_GROWTH_ACC = 0x1C8     # int8_t[11]
+OFF_UNIT_STATS = 0x1D4          # int16_t[9]
 OFF_UNIT_HEADER = 0x1E8
-OFF_UNIT_HP = 0x1EC      # uint16_t
-OFF_UNIT_LEVEL = 0x1F2   # uint8_t
-OFF_UNIT_EXP = 0x1F8     # uint32_t (cumulative EXP: (lv - 1) * 100 + exp)
-OFF_UNIT_MASTERY = 0x202 # uint16_t[13]
+OFF_UNIT_HP = 0x1EC             # uint16_t
+OFF_UNIT_HP_PEAK_PAD = 0x1EE    # uint16_t
+OFF_UNIT_LEVEL = 0x1F2          # uint8_t
+OFF_UNIT_EXP = 0x1F8            # uint32_t (cumulative EXP: (lv - 1) * 100 + exp)
+OFF_UNIT_MASTERY = 0x202        # uint16_t[13]
+OFF_UNIT_STAGE = 0x270          # uint8_t
 OFF_FORCE_KIND = 0x10
+
+OFF_PERSON_BASE_LV = 0x1BA      # uint8_t
+OFF_PERSON_BASE_STATS = 0x1C2   # int16_t[9]
+OFF_PERSON_STAGE_STATS = 0x1D8  # int16_t[9] per stage (stride 0x16)
+OFF_PERSON_GROWTH = 0x21C       # uint16_t[9]
+OFF_PERSON_CAPS = 0x232         # int16_t[9]
+
+OFF_JOB_ALT_STATS = 0x120       # int16_t[9]
+OFF_JOB_BASE_STATS = 0x136      # int16_t[9]
+OFF_JOB_CAPS = 0x14C            # int16_t[9]
+OFF_JOB_ALT_GROWTH = 0x162      # uint16_t[9]
+OFF_JOB_GROWTH = 0x178          # int16_t[9]
 
 FORCE_PLAYER = 0
 FORCE_ENEMY = 1
@@ -271,9 +298,53 @@ def format_recall_flag_cn(flag: str) -> str:
     return flag
 
 
-def _load_title_msbt_cn():
-    msbt_path = os.path.join("nup_dump", "updates", "131072", "romfs", "Msg", "CNzh", "Title.msbt.zst")
-    if not os.path.isfile(msbt_path):
+def _find_romfs_file(*rel_parts):
+    bases = []
+    seen = set()
+
+    def add_ancestors(start_dir: str, levels: int = 3):
+        cur = os.path.abspath(start_dir)
+        for _ in range(levels + 1):
+            norm = os.path.normcase(cur)
+            if norm not in seen:
+                seen.add(norm)
+                bases.append(cur)
+            parent = os.path.dirname(cur)
+            if not parent or parent == cur:
+                break
+            cur = parent
+
+    add_ancestors(os.path.dirname(os.path.abspath(__file__)), 3)
+    add_ancestors(os.getcwd(), 3)
+
+    pid = find_process_pid("fefw.exe")
+    if pid:
+        mod = find_module_info(pid, "fefw.exe")
+        if mod and mod[1]:
+            add_ancestors(os.path.dirname(mod[1]), 2)
+
+    for base in bases:
+        candidates = [
+            os.path.join(base, "nup_dump", "updates", "131072", "romfs", *rel_parts),
+            os.path.join(base, "romfs", *rel_parts),
+            os.path.join(base, *rel_parts),
+        ]
+        updates_dir = os.path.join(base, "nup_dump", "updates")
+        if os.path.isdir(updates_dir):
+            try:
+                for entry in sorted(os.listdir(updates_dir), reverse=True):
+                    if entry != "131072":
+                        candidates.append(os.path.join(updates_dir, entry, "romfs", *rel_parts))
+            except OSError:
+                pass
+        for cand in candidates:
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _load_msbt_zst(msbt_path: str | None) -> dict[str, str]:
+    if not msbt_path:
         return {}
     try:
         import zstandard
@@ -309,9 +380,110 @@ def _load_title_msbt_cn():
         return {}
 
 
+def _load_title_msbt_cn():
+    return _load_msbt_zst(_find_romfs_file("Msg", "CNzh", "Title.msbt.zst"))
+
+
+def _load_person_name_tables() -> dict[str, dict[str, str]]:
+    """Load PID -> {'zh': ..., 'en': ..., 'ja': ...} from Person.bin + Person.msbt.zst."""
+    bin_path = _find_romfs_file("GameData", "Person.bin")
+    if not bin_path:
+        return {}
+    try:
+        with open(bin_path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return {}
+
+    p_none = data.find(b"PID_\xe7\x84\xa1\xe3\x81\x97\x00")
+    if p_none < 0:
+        return {}
+    off_none = data.find(struct.pack("<Q", p_none - 0x20), 0x20)
+    if off_none < 0:
+        return {}
+
+    cn_msbt = _load_msbt_zst(_find_romfs_file("Msg", "CNzh", "Person.msbt.zst"))
+    en_msbt = _load_msbt_zst(
+        _find_romfs_file("Msg", "USen", "Person.msbt.zst")
+        or _find_romfs_file("Msg", "EUen", "Person.msbt.zst")
+    )
+    ja_msbt = _load_msbt_zst(_find_romfs_file("Msg", "JPja", "Person.msbt.zst"))
+
+    file_sz = len(data)
+    base = off_none - 0x28
+    stride = 0x2C0
+
+    def read_str(rel: int) -> str:
+        if rel <= 0 or 0x20 + rel >= file_sz:
+            return ""
+        ed = data.find(b"\x00", 0x20 + rel)
+        if ed < 0 or ed - (0x20 + rel) > 128:
+            return ""
+        return data[0x20 + rel:ed].decode("utf-8", "replace")
+
+    tables: dict[str, dict[str, str]] = {}
+    pos = base
+    while pos + stride <= file_sz:
+        pid = read_str(struct.unpack_from("<Q", data, pos + 0x28)[0])
+        if not pid.startswith("PID_"):
+            break
+        if pid != "PID_無し":
+            mpid = read_str(struct.unpack_from("<Q", data, pos + 0x40)[0])
+            if mpid:
+                tables[pid] = {
+                    "zh": cn_msbt.get(mpid, ""),
+                    "en": en_msbt.get(mpid, ""),
+                    "ja": ja_msbt.get(mpid, ""),
+                }
+        pos += stride
+    return tables
+
+
+def _detect_ui_language() -> str:
+    """Detect preferred UI language ('zh', 'en', or 'ja') from fefw.ini or Windows UI locale."""
+    import configparser
+
+    ini_candidates = [
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fefw.ini"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "fefw.ini"),
+        os.path.join(os.getcwd(), "fefw.ini"),
+    ]
+    ui_lang = ""
+    for ini_path in ini_candidates:
+        if os.path.isfile(ini_path):
+            cp = configparser.ConfigParser()
+            try:
+                cp.read(ini_path, encoding="utf-8")
+                ui_lang = cp.get("gfx", "ui_language", fallback="").strip().lower()
+                if ui_lang:
+                    break
+            except Exception:
+                pass
+
+    if ui_lang in ("zh", "zh-cn", "zh_cn", "zh-hans", "cn", "zh-tw", "zh_tw", "tw"):
+        return "zh"
+    if ui_lang in ("en", "en-us", "en_us", "en-gb", "en_gb"):
+        return "en"
+    if ui_lang in ("ja", "ja-jp", "ja_jp", "jp"):
+        return "ja"
+
+    try:
+        lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        primary = lang_id & 0x3FF
+        if primary == 0x11:
+            return "ja"
+        if primary == 0x09:
+            return "en"
+        if primary == 0x04:
+            return "zh"
+    except Exception:
+        pass
+    return "zh"
+
+
 def load_part3_recall_events():
-    bin_path = os.path.join("nup_dump", "updates", "131072", "romfs", "GameData", "Recall.bin")
-    if not os.path.isfile(bin_path):
+    bin_path = _find_romfs_file("GameData", "Recall.bin")
+    if not bin_path:
         return []
     titles = _load_title_msbt_cn()
     with open(bin_path, "rb") as f:
@@ -454,14 +626,74 @@ class ProcessMemory:
         return bool(k32.VirtualFreeEx(self.handle, ctypes.c_void_p(addr), 0, 0x8000))
 
 
+class TrainerCustomEncounterLink:
+    """将 CustomEncounterPanel 接入主金手指共享的 ProcessMemory 与 PE 导出表解析。"""
+
+    def __init__(self, mem: ProcessMemory):
+        self.mem = mem
+        self.ctrl_addr = 0
+        self.ctrl_ver = 0
+
+    @property
+    def pid(self) -> int:
+        return self.mem.pid or 0
+
+    def close(self):
+        self.ctrl_addr = 0
+        self.ctrl_ver = 0
+
+    def attach(self) -> tuple[bool, str]:
+        self.close()
+        if not self.mem.attach("fefw.exe"):
+            return False, "未找到运行中的 fefw.exe（请先启动游戏）"
+        info = find_module_info(self.mem.pid, CUSTOM_ENCOUNT_DLL)
+        if not info:
+            return False, f"游戏已运行，但未加载 {CUSTOM_ENCOUNT_DLL}"
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, CUSTOM_ENCOUNT_EXPORT)
+        if rva is None:
+            return False, f"未找到 {CUSTOM_ENCOUNT_EXPORT} 导出符号"
+        addr = base + rva
+        hdr = self.mem.read_bytes(addr, 12)
+        if not hdr or len(hdr) < 12:
+            return False, "读取 ControlBlock 内存失败"
+        magic, ver, _sz = struct.unpack("<3I", hdr)
+        if magic != CE_CTRL_MAGIC:
+            return False, "ControlBlock 签名不匹配"
+        self.ctrl_addr = addr
+        self.ctrl_ver = ver
+        if ver >= 2:
+            return True, f"已连接 fefw.exe (PID={self.mem.pid}) v2(支持原配武器) @ {addr:#x}"
+        return True, f"已连接 fefw.exe (PID={self.mem.pid}) v1(重启游戏后启用原配武器) @ {addr:#x}"
+
+    def read_ctrl(self):
+        if not self.ctrl_addr:
+            return None
+        return ce_unpack_ctrl_v1(self.mem.read_bytes(self.ctrl_addr, CE_CTRL_SIZE_V1))
+
+    def write_ctrl(self, enabled: int, mode: int, trace: int, level_override: int, target_pid: str, target_iids: list[str] | None = None) -> bool:
+        if not self.ctrl_addr:
+            return False
+        cur = self.read_ctrl()
+        if not cur:
+            return False
+        raw = ce_pack_ctrl(
+            self.ctrl_ver, enabled, mode, trace,
+            cur["replace_count"], level_override, target_pid, target_iids,
+        )
+        return self.mem.write_bytes(self.ctrl_addr, raw)
+
+
 class FEFWTrainerApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("FEFW 火焰纹章：万紫千红 金手指 v1.1")
-        self.root.geometry("620x1040")
-        self.root.resizable(False, True)
+        self.root.title("FEFW 火焰纹章：万紫千红 金手指 v1.2")
+        self.root.geometry("820x780")
+        self.root.minsize(720, 640)
+        self.root.resizable(True, True)
 
         self.mem = ProcessMemory()
+        self.custom_encounter_link = TrainerCustomEncounterLink(self.mem)
         self.peak_hp = {}
         self.last_units_ptr = None
         self.gmap_lock_snapshot = None
@@ -471,6 +703,11 @@ class FEFWTrainerApp:
         self.gmap_resonance_entries = {}
         self.item_kind_cache = {}
         self.name_cache = {}
+        self.person_name_tables = _load_person_name_tables()
+        self.name_lang_labels = {"中文": "zh", "English": "en", "日本語": "ja"}
+        init_lang = _detect_ui_language()
+        init_label = next((k for k, v in self.name_lang_labels.items() if v == init_lang), "中文")
+        self.var_name_lang = tk.StringVar(value=init_label)
         self.last_ui_refresh = 0.0
         self.visible_units = []  # [(unit_addr, name, kind)]
         self.recall_ctrl_addr = None
@@ -520,10 +757,10 @@ class FEFWTrainerApp:
         self._tick()
 
     def _build_ui(self):
-        pad = {"padx": 12, "pady": 5}
+        pad = {"padx": 10, "pady": 4}
 
         top = ttk.LabelFrame(self.root, text="进程状态")
-        top.pack(fill="x", **pad)
+        top.pack(fill="x", padx=12, pady=(8, 4))
 
         self.lbl_status = ttk.Label(top, text="正在查找 fefw.exe ...", font=("Microsoft YaHei UI", 10, "bold"))
         self.lbl_status.pack(anchor="w", padx=10, pady=4)
@@ -531,7 +768,18 @@ class FEFWTrainerApp:
         self.lbl_counts = ttk.Label(top, text="我方(出战): -   我方(营地): -   敌方: -   友军: -")
         self.lbl_counts.pack(anchor="w", padx=10, pady=(0, 6))
 
-        opts = ttk.LabelFrame(self.root, text="实时锁定功能（无需重启游戏）")
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=12, pady=(4, 10))
+
+        tab_main = ttk.Frame(self.notebook)
+        tab_gmap = ttk.Frame(self.notebook)
+        self.tab_encounter = ttk.Frame(self.notebook)
+        self.notebook.add(tab_main, text="  实时修改 & 单位  ")
+        self.notebook.add(tab_gmap, text="  大地图 & 鉴赏  ")
+        self.notebook.add(self.tab_encounter, text="  自定义遭遇战 [需要Mod]  ")
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+        opts = ttk.LabelFrame(tab_main, text="实时锁定功能（无需重启游戏）")
         opts.pack(fill="x", **pad)
 
         grid = ttk.Frame(opts)
@@ -565,7 +813,7 @@ class FEFWTrainerApp:
         ).grid(row=5, column=1, sticky="w", pady=2)
         ttk.Checkbutton(
             grid,
-            text="大地图路过敌兵不遇敌（免战）",
+            text="大地图路过敌兵不遇敌（免战）[需要Mod: GmapNoEncounter]",
             variable=self.var_gmap_no_encount,
             command=self._on_toggle_gmap_no_encount,
         ).grid(row=6, column=0, sticky="w", pady=2, padx=(0, 20))
@@ -582,7 +830,7 @@ class FEFWTrainerApp:
             command=self._on_toggle_anna_shop_all,
         ).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
 
-        mult_frame = ttk.LabelFrame(self.root, text="获取倍率调节（Hook 模式，仅对我方有效，1 = 原倍）")
+        mult_frame = ttk.LabelFrame(tab_main, text="获取倍率调节 [需要Mod: ExpMasteryMultiplier]（Hook 模式，仅对我方有效，1 = 原倍）")
         mult_frame.pack(fill="x", **pad)
 
         mframe = ttk.Frame(mult_frame)
@@ -610,7 +858,7 @@ class FEFWTrainerApp:
         self.lbl_mult_ctrl = ttk.Label(mframe, text="Hook 未连接", foreground="#666666")
         self.lbl_mult_ctrl.pack(side="right")
 
-        levelup_frame = ttk.LabelFrame(self.root, text="升级能力提升（Hook 模式，不达标自动重随并择优）")
+        levelup_frame = ttk.LabelFrame(tab_main, text="升级能力提升 [需要Mod: Level-Up Reroll]（Hook 模式，不达标自动重随并择优）")
         levelup_frame.pack(fill="x", **pad)
 
         lu_frame = ttk.Frame(levelup_frame)
@@ -652,7 +900,7 @@ class FEFWTrainerApp:
         self.lbl_levelup_ctrl = ttk.Label(lu_frame, text="Hook 未连接", foreground="#666666")
         self.lbl_levelup_ctrl.pack(side="right")
 
-        batch = ttk.LabelFrame(self.root, text="一键强化（针对当前所有我方角色）")
+        batch = ttk.LabelFrame(tab_main, text="一键强化（针对当前所有我方角色）")
         batch.pack(fill="x", **pad)
 
         bframe = ttk.Frame(batch)
@@ -661,9 +909,10 @@ class FEFWTrainerApp:
         ttk.Button(bframe, text="全员熟练度拉满 (S+)", command=self._max_all_mastery).pack(side="left", padx=(0, 6))
         ttk.Button(bframe, text="全员经验设为 99", command=self._set_all_exp99).pack(side="left", padx=(0, 6))
         ttk.Button(bframe, text="刷新我方行动", command=self._refresh_all_actions).pack(side="left", padx=(0, 6))
-        ttk.Button(bframe, text="重置峰值血量", command=self._reset_peak_hp).pack(side="left")
+        ttk.Button(bframe, text="重置峰值血量", command=self._reset_peak_hp).pack(side="left", padx=(0, 6))
+        ttk.Button(bframe, text="全员还原正常能力", command=self._restore_all_normal_stats).pack(side="left")
 
-        date_frame = ttk.LabelFrame(self.root, text="大地图日期控制（倒转 / 修改，建议先手动存档）")
+        date_frame = ttk.LabelFrame(tab_gmap, text="大地图日期控制（倒转 / 修改，建议先手动存档）")
         date_frame.pack(fill="x", **pad)
 
         self.lbl_gmap_date = ttk.Label(date_frame, text="当前日期: -   |   截止日期: -")
@@ -685,7 +934,7 @@ class FEFWTrainerApp:
         ttk.Button(d_custom, text="读取当前", command=self._fill_date_inputs_from_current).pack(side="left", padx=(4, 6))
         ttk.Button(d_custom, text="应用修改", command=self._apply_custom_gmap_date).pack(side="left")
 
-        spawn_frame = ttk.LabelFrame(self.root, text="大地图生成遭遇战敌人（需加载 GmapEnemySpawn，无需重编游戏）")
+        spawn_frame = ttk.LabelFrame(tab_gmap, text="大地图生成遭遇战敌人 [需要Mod: GmapEnemySpawn]（无需重编游戏）")
         spawn_frame.pack(fill="x", **pad)
 
         sframe = ttk.Frame(spawn_frame)
@@ -721,7 +970,7 @@ class FEFWTrainerApp:
         self.lbl_gmap_spawn_ctrl = ttk.Label(sframe, text="DLL 未连接", foreground="#666666")
         self.lbl_gmap_spawn_ctrl.pack(side="right")
 
-        recall = ttk.LabelFrame(self.root, text="鉴赏解锁（写入内存后在游戏中保存即可持久化）")
+        recall = ttk.LabelFrame(tab_gmap, text="鉴赏解锁（写入内存后在游戏中保存即可持久化）")
         recall.pack(fill="x", **pad)
 
         rframe = ttk.Frame(recall)
@@ -744,7 +993,7 @@ class FEFWTrainerApp:
 
         rgender = ttk.Frame(recall)
         rgender.pack(fill="x", padx=10, pady=(0, 6))
-        ttk.Label(rgender, text="事件鉴赏主角性别：").pack(side="left", padx=(0, 6))
+        ttk.Label(rgender, text="事件鉴赏主角性别 [需要Mod: EventGalleryControl]：").pack(side="left", padx=(0, 6))
         ttk.Radiobutton(
             rgender, text="跟随存档", variable=self.var_recall_gender, value=0,
             command=self._sync_recall_ctrl
@@ -758,18 +1007,31 @@ class FEFWTrainerApp:
             command=self._sync_recall_ctrl
         ).pack(side="left", padx=(0, 8))
         ttk.Button(
-            rgender, text="第三部剧情细节...", command=self._open_part3_recall_window
+            rgender, text="第三部剧情细节 [需要Mod]...", command=self._open_part3_recall_window
         ).pack(side="right")
         self.lbl_recall_ctrl = ttk.Label(rgender, text="Hook 未连接", foreground="#666666")
         self.lbl_recall_ctrl.pack(side="left")
 
-        list_frame = ttk.LabelFrame(self.root, text="单位监控（选中任意单位可查看/强化属性）")
+        list_frame = ttk.LabelFrame(tab_main, text="单位监控（选中任意单位可查看/强化属性）")
         list_frame.pack(fill="both", expand=True, **pad)
+
+        mon_bar = ttk.Frame(list_frame)
+        mon_bar.pack(fill="x", padx=8, pady=(6, 0))
+        ttk.Label(mon_bar, text="角色名语言:").pack(side="left")
+        cb_name_lang = ttk.Combobox(
+            mon_bar,
+            textvariable=self.var_name_lang,
+            values=list(self.name_lang_labels.keys()),
+            state="readonly",
+            width=10,
+        )
+        cb_name_lang.pack(side="left", padx=(6, 0))
+        cb_name_lang.bind("<<ComboboxSelected>>", self._on_change_name_lang)
 
         cols = ("force", "name", "lv", "exp", "hp", "peak")
         self.tree = ttk.Treeview(list_frame, columns=cols, show="headings", height=8)
         self.tree.heading("force", text="阵营")
-        self.tree.heading("name", text="角色ID")
+        self.tree.heading("name", text=self._name_col_heading())
         self.tree.heading("lv", text="Lv")
         self.tree.heading("exp", text="EXP")
         self.tree.heading("hp", text="当前HP")
@@ -788,7 +1050,22 @@ class FEFWTrainerApp:
         self.lbl_detail = ttk.Label(detail, text="未选中单位（点击上方列表查看 9 项属性）")
         self.lbl_detail.pack(side="left", fill="x", expand=True)
         ttk.Button(detail, text="选中单位属性+5", command=self._boost_selected_stats).pack(side="right", padx=(6, 0))
+        ttk.Button(detail, text="还原正常能力", command=self._restore_selected_normal_stats).pack(side="right", padx=(6, 0))
         ttk.Button(detail, text="选中熟练度拉满", command=self._max_selected_mastery).pack(side="right")
+
+        self.custom_encounter_panel = CustomEncounterPanel(
+            self.tab_encounter,
+            link=self.custom_encounter_link,
+            auto_poll=False,
+            lazy_load=True,
+            show_attach_bar=False,
+            lang_var=self.var_name_lang,
+        )
+        self.custom_encounter_panel.pack(fill="both", expand=True, padx=4, pady=4)
+
+    def _on_tab_changed(self, _event=None):
+        if self.notebook.select() == str(self.tab_encounter):
+            self.custom_encounter_panel.ensure_data_loaded()
 
     def _reset_peak_hp(self):
         self.peak_hp.clear()
@@ -1630,6 +1907,84 @@ class FEFWTrainerApp:
         new_vals = [min(99, max(0, v + delta)) for v in vals]
         return self.mem.write_bytes(unit + OFF_UNIT_STATS, struct.pack("<9h", *new_vals))
 
+    def _restore_unit_normal_stats(self, unit: int) -> bool:
+        person_ptr = self.mem.read_u64(unit + OFF_UNIT_PERSON)
+        if not person_ptr:
+            return False
+        job_ptr = self.mem.read_u64(unit + OFF_UNIT_JOB_ALT) or self.mem.read_u64(unit + OFF_UNIT_JOB) or 0
+        cur_lv = self.mem.read_u8(unit + OFF_UNIT_LEVEL)
+        if cur_lv is None:
+            return False
+        base_lv = self.mem.read_u8(person_ptr + OFF_PERSON_BASE_LV)
+        if not base_lv:
+            base_lv = 1
+        ups = max(0, cur_lv - base_lv)
+        stage = self.mem.read_u8(unit + OFF_UNIT_STAGE) or 0
+
+        p_base_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_BASE_STATS, 18)
+        p_stage_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_STAGE_STATS + stage * 0x16, 18)
+        p_gr_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_GROWTH, 18)
+        p_cap_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_CAPS, 18)
+        if not (p_base_raw and p_gr_raw and p_cap_raw):
+            return False
+
+        p_base_vals = struct.unpack("<9h", p_base_raw)
+        p_stage_vals = struct.unpack("<9h", p_stage_raw) if p_stage_raw else (0,) * 9
+        p_gr_vals = struct.unpack("<9H", p_gr_raw)
+        p_cap_vals = struct.unpack("<9h", p_cap_raw)
+
+        j_alt_vals = j_base_vals = j_cap_vals = j_alt_gr_vals = j_gr_vals = None
+        if job_ptr:
+            j_alt_raw = self.mem.read_bytes(job_ptr + OFF_JOB_ALT_STATS, 18)
+            j_base_raw = self.mem.read_bytes(job_ptr + OFF_JOB_BASE_STATS, 18)
+            j_cap_raw = self.mem.read_bytes(job_ptr + OFF_JOB_CAPS, 18)
+            j_alt_gr_raw = self.mem.read_bytes(job_ptr + OFF_JOB_ALT_GROWTH, 18)
+            j_gr_raw = self.mem.read_bytes(job_ptr + OFF_JOB_GROWTH, 18)
+            if j_alt_raw and j_base_raw and j_cap_raw and j_alt_gr_raw and j_gr_raw:
+                j_alt_vals = struct.unpack("<9h", j_alt_raw)
+                j_base_vals = struct.unpack("<9h", j_base_raw)
+                j_cap_vals = struct.unpack("<9h", j_cap_raw)
+                j_alt_gr_vals = struct.unpack("<9H", j_alt_gr_raw)
+                j_gr_vals = struct.unpack("<9h", j_gr_raw)
+            else:
+                job_ptr = 0
+
+        new_bonuses = [0] * 9
+        new_max_hp = 1
+        for i in range(9):
+            p_base = p_base_vals[i]
+            if p_base == 0 and job_ptr:
+                p_base = j_alt_vals[i]
+            j_base = j_base_vals[i] if job_ptr else 0
+            base_val = p_base + j_base + p_stage_vals[i]
+
+            p_cap = p_cap_vals[i]
+            j_cap = j_cap_vals[i] if job_ptr else p_cap
+            cap = min(p_cap, j_cap) + j_base
+
+            p_gr = p_gr_vals[i]
+            if p_gr == 0 and job_ptr:
+                p_gr = j_alt_gr_vals[i]
+            j_gr = j_gr_vals[i] if job_ptr else 0
+            growth = p_gr + j_gr
+
+            gain = max(0, (ups * growth + 50) // 100) if ups > 0 else 0
+            max_gain = max(0, cap - base_val)
+            new_bonuses[i] = min(gain, max_gain)
+            if i == 0:
+                new_max_hp = max(1, min(cap, base_val + new_bonuses[0]))
+
+        if not self.mem.write_bytes(unit + OFF_UNIT_STATS, struct.pack("<9h", *new_bonuses)):
+            return False
+        self.mem.write_bytes(unit + OFF_UNIT_GROWTH_ACC, b"\x00" * 11)
+
+        cur_hp = self.mem.read_u16(unit + OFF_UNIT_HP)
+        if cur_hp is not None and cur_hp > new_max_hp:
+            self.mem.write_u16(unit + OFF_UNIT_HP, new_max_hp)
+            self.mem.write_u16(unit + OFF_UNIT_HP_PEAK_PAD, 0)
+        self.peak_hp.pop(unit, None)
+        return True
+
     def _max_unit_mastery(self, unit: int):
         raw = struct.pack("<13H", *([MASTERY_CAP] * 13))
         return self.mem.write_bytes(unit + OFF_UNIT_MASTERY, raw)
@@ -1644,6 +1999,24 @@ class FEFWTrainerApp:
                 if self._boost_unit_stats(unit, 10):
                     n += 1
         messagebox.showinfo("完成", f"已为 {n} 名我方角色全属性 +10（上限 99）。")
+
+    def _restore_all_normal_stats(self):
+        units = self._get_units_base()
+        if not units:
+            return
+        if not messagebox.askyesno(
+            "确认还原",
+            "将按各角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，"
+            "清除金手指和加点道具的额外属性。\n\n确定要还原所有我方角色吗？",
+        ):
+            return
+        n = 0
+        for _, unit, _, kind, _ in self._iter_valid_units(units):
+            if kind in (FORCE_PLAYER, FORCE_RESERVE):
+                if self._restore_unit_normal_stats(unit):
+                    n += 1
+        self._on_select_unit()
+        messagebox.showinfo("完成", f"已将 {n} 名我方角色还原为当前等级的正常期望能力。")
 
     def _max_all_mastery(self):
         units = self._get_units_base()
@@ -1695,24 +2068,62 @@ class FEFWTrainerApp:
         if unit and self._boost_unit_stats(unit, 5):
             self._on_select_unit()
 
+    def _restore_selected_normal_stats(self):
+        unit = self._selected_unit_addr()
+        if not unit:
+            return
+        if not messagebox.askyesno(
+            "确认还原",
+            "将按该角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，"
+            "清除金手指和加点道具的额外属性。\n\n确定要还原吗？",
+        ):
+            return
+        if self._restore_unit_normal_stats(unit):
+            self._on_select_unit()
+            messagebox.showinfo("完成", "已将该角色还原为当前等级的正常期望能力。")
+
     def _max_selected_mastery(self):
         unit = self._selected_unit_addr()
         if unit:
             self._max_unit_mastery(unit)
 
+    def _current_name_lang(self) -> str:
+        return self.name_lang_labels.get(self.var_name_lang.get(), "zh")
+
+    def _name_col_heading(self) -> str:
+        return {"zh": "角色名", "en": "Name", "ja": "名前"}.get(self._current_name_lang(), "角色名")
+
+    def _on_change_name_lang(self, _event=None):
+        self.tree.heading("name", text=self._name_col_heading())
+        self.last_ui_refresh = 0.0
+
+    def _localize_person_name(self, raw_pid: str) -> str:
+        if not raw_pid or raw_pid == "?":
+            return raw_pid
+        lang = self._current_name_lang()
+        entry = self.person_name_tables.get(raw_pid)
+        if entry:
+            localized = entry.get(lang) or entry.get("ja") or entry.get("en") or entry.get("zh")
+            if localized:
+                return localized
+        if lang == "zh" and raw_pid.startswith("PID_"):
+            short_pid = raw_pid[4:]
+            if short_pid in CHAR_CN_MAP:
+                return CHAR_CN_MAP[short_pid]
+        return raw_pid
+
     def _get_person_name(self, person_ptr: int) -> str:
-        cached = self.name_cache.get(person_ptr)
-        if cached is not None:
-            return cached
-        name_ptr = self.mem.read_u64(person_ptr + 8)
-        if not name_ptr:
-            return "?"
-        raw = self.mem.read_bytes(name_ptr, 48)
-        if not raw:
-            return "?"
-        name = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
-        self.name_cache[person_ptr] = name
-        return name
+        raw_pid = self.name_cache.get(person_ptr)
+        if raw_pid is None:
+            name_ptr = self.mem.read_u64(person_ptr + 8)
+            if not name_ptr:
+                return "?"
+            raw = self.mem.read_bytes(name_ptr, 96)
+            if not raw:
+                return "?"
+            raw_pid = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+            self.name_cache[person_ptr] = raw_pid
+        return self._localize_person_name(raw_pid)
 
     def _get_item_kind(self, rows: int, row_count: int, item_id: int):
         if item_id in self.item_kind_cache:
@@ -1838,7 +2249,7 @@ class FEFWTrainerApp:
         if self.part3_win and self.part3_win.winfo_exists():
             self.part3_win.lift()
             return
-        if self.part3_events_cache is None:
+        if not self.part3_events_cache:
             self.part3_events_cache = load_part3_recall_events()
         events = self.part3_events_cache
         if not events:
@@ -1972,6 +2383,7 @@ class FEFWTrainerApp:
             self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
             self.lbl_levelup_ctrl.config(text="Hook 未连接", foreground="#666666")
             self.lbl_gmap_spawn_ctrl.config(text="DLL 未连接", foreground="#666666")
+            self.custom_encounter_panel.sync_from_trainer(False)
             return
 
         self._sync_recall_ctrl()
@@ -1979,6 +2391,7 @@ class FEFWTrainerApp:
         self._sync_gmap_enemy_spawn_status()
         self._sync_exp_mastery_ctrl()
         self._sync_level_up_ctrl()
+        self.custom_encounter_panel.sync_from_trainer(True)
 
         mgr = self.mem.read_u64(MAIN_BASE + OFF_UNIT_MANAGER)
         units = self.mem.read_u64(mgr + 0x38) if mgr else None
