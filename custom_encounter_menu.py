@@ -28,7 +28,7 @@ PERSON_MSBT = MSG_DIR / "CNzh" / "Person.msbt.zst"
 DISPOS_DIR = ROMFS / "GameData" / "Dispos"
 LANG_LABELS = {"中文": "zh", "English": "en", "日本語": "ja"}
 
-TARGET_DLL = "custom_encounter.dll"
+TARGET_DLL = "fefw_trainer_mods.dll"
 CTRL_MAGIC = 0x434E4543  # 'CENC'
 # v1: uint32 magic, version, size, enabled, mode, trace_enabled, replace_count, last_status, level_override; char target_pid[96];
 # v2: + char target_iids[5][96];
@@ -739,7 +739,7 @@ class CustomEncounterPanel(ttk.Frame):
             self.status_var.set(msg)
             if not ok:
                 self._synced_pid = None
-                self._set_hook_label("未加载 custom_encounter.dll", "#b00020")
+                self._set_hook_label("未加载 fefw_trainer_mods.dll", "#b00020")
                 return
             self._synced_pid = self.link.pid
             self._set_hook_label("Hook 已连接", "#137333")
@@ -789,7 +789,7 @@ class CustomEncounterPanel(ttk.Frame):
             self.status_var.set("写入失败，请点击“连接 / 刷新状态”重试")
             if not self.show_attach_bar:
                 self._set_hook_label("写入失败", "#b00020")
-                messagebox.showerror("错误", "写入 custom_encounter.dll 失败，请确认游戏与 Mod 状态。")
+                messagebox.showerror("错误", "写入 fefw_trainer_mods.dll 失败，请确认游戏与 Mod 状态。")
 
     def poll_status(self):
         if self.link.ctrl_addr:

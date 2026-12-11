@@ -30,17 +30,17 @@ TH32CS_SNAPPROCESS = 0x00000002
 TH32CS_SNAPMODULE = 0x00000008
 TH32CS_SNAPMODULE32 = 0x00000010
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
-RECALL_CTRL_DLL = "event_gallery_ctrl.dll"
+RECALL_CTRL_DLL = "fefw_trainer_mods.dll"
 RECALL_CTRL_MAGIC = 0x43474546  # 'FEGC'
-GMAP_NO_ENCOUNT_DLL = "gmap_no_encount.dll"
+GMAP_NO_ENCOUNT_DLL = "fefw_trainer_mods.dll"
 GMAP_NO_ENCOUNT_MAGIC = 0x454E4D47  # 'GMNE'
-GMAP_ENEMY_SPAWN_DLL = "gmap_enemy_spawn.dll"
+GMAP_ENEMY_SPAWN_DLL = "fefw_trainer_mods.dll"
 GMAP_ENEMY_SPAWN_MAGIC = 0x53454D47  # 'GMES'
-EXP_MASTERY_MULT_DLL = "exp_mastery_mult.dll"
+EXP_MASTERY_MULT_DLL = "fefw_trainer_mods.dll"
 EXP_MASTERY_MULT_MAGIC = 0x544D4D45  # 'EMMT'
-LEVEL_UP_CTRL_DLL = "level_up_reroll.dll"
+LEVEL_UP_CTRL_DLL = "fefw_trainer_mods.dll"
 LEVEL_UP_CTRL_MAGIC = 0x4352554C  # 'LURC'
-CUSTOM_ENCOUNT_DLL = "custom_encounter.dll"
+CUSTOM_ENCOUNT_DLL = "fefw_trainer_mods.dll"
 CUSTOM_ENCOUNT_EXPORT = "g_custom_encount_ctrl"
 
 # Guest memory offsets (from fefw-recomp / CoreMods)
@@ -773,6 +773,7 @@ class FEFWTrainerApp:
         self.var_gmap_spawn_mode = tk.StringVar(value="主角附近据点")
         self.var_gmap_spawn_btype = tk.StringVar(value="棋盘地图战")
         self.var_gmap_spawn_count = tk.StringVar(value="3")
+        self.var_gmap_spawn_level = tk.StringVar(value="0")
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
         self.var_gold_input = tk.StringVar(value=str(GOLD_MAX))
         self.var_lock_gold = tk.BooleanVar(value=False)
@@ -846,7 +847,7 @@ class FEFWTrainerApp:
         ).grid(row=5, column=1, sticky="w", pady=2)
         ttk.Checkbutton(
             grid,
-            text="大地图路过敌兵不遇敌（免战）[需要Mod: GmapNoEncounter]",
+            text="大地图路过敌兵不遇敌（免战）[需要Mod: FefwTrainerMods]",
             variable=self.var_gmap_no_encount,
             command=self._on_toggle_gmap_no_encount,
         ).grid(row=6, column=0, sticky="w", pady=2, padx=(0, 20))
@@ -863,7 +864,7 @@ class FEFWTrainerApp:
             command=self._on_toggle_anna_shop_all,
         ).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
 
-        mult_frame = ttk.LabelFrame(tab_main, text="获取倍率调节 [需要Mod: ExpMasteryMultiplier]（Hook 模式，仅对我方有效，1 = 原倍）")
+        mult_frame = ttk.LabelFrame(tab_main, text="获取倍率调节 [需要Mod: FefwTrainerMods]（Hook 模式，仅对我方有效，1 = 原倍）")
         mult_frame.pack(fill="x", **pad)
 
         mframe = ttk.Frame(mult_frame)
@@ -891,7 +892,7 @@ class FEFWTrainerApp:
         self.lbl_mult_ctrl = ttk.Label(mframe, text="Hook 未连接", foreground="#666666")
         self.lbl_mult_ctrl.pack(side="right")
 
-        levelup_frame = ttk.LabelFrame(tab_main, text="升级能力提升 [需要Mod: Level-Up Reroll]（Hook 模式，不达标自动重随并择优）")
+        levelup_frame = ttk.LabelFrame(tab_main, text="升级能力提升 [需要Mod: FefwTrainerMods]（Hook 模式，不达标自动重随并择优）")
         levelup_frame.pack(fill="x", **pad)
 
         lu_frame = ttk.Frame(levelup_frame)
@@ -1014,6 +1015,15 @@ class FEFWTrainerApp:
             to=20,
             width=3,
             textvariable=self.var_gmap_spawn_count,
+            justify="center",
+        ).pack(side="left", padx=(0, 6))
+        ttk.Label(sframe, text="等级(0=默认):").pack(side="left", padx=(0, 3))
+        ttk.Spinbox(
+            sframe,
+            from_=0,
+            to=99,
+            width=3,
+            textvariable=self.var_gmap_spawn_level,
             justify="center",
         ).pack(side="left", padx=(0, 6))
         ttk.Button(sframe, text="立即生成", command=self._trigger_gmap_enemy_spawn).pack(side="left", padx=(0, 6))
@@ -1623,9 +1633,9 @@ class FEFWTrainerApp:
         addr = self._resolve_gmap_enemy_spawn_ctrl()
         if not addr:
             messagebox.showwarning(
-                "未加载 GmapEnemySpawn DLL",
-                "未检测到 gmap_enemy_spawn.dll。\n"
-                "该 Mod 无需重新 Build，只需重启一次游戏即可自动加载。\n\n"
+                "未加载 Hook DLL",
+                "未检测到 fefw_trainer_mods.dll。\n"
+                "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。\n\n"
                 "提示：如果不想现在重启游戏，可先勾选上方「大地图刃鸣无消耗 & 100%刷怪」，"
                 "在游戏大地图里无限免费使用刃鸣刷遭遇战。",
             )
@@ -1638,6 +1648,10 @@ class FEFWTrainerApp:
             count = max(1, min(20, int(self.var_gmap_spawn_count.get().strip() or "3")))
         except ValueError:
             count = 3
+        try:
+            level = max(0, min(99, int(self.var_gmap_spawn_level.get().strip() or "0")))
+        except ValueError:
+            level = 0
         dll_ver = self.mem.read_u32(addr + 0x04) or 1
         before_cnt = self._get_gmap_troop_count() if dll_ver < 2 else None
         cur_req = self.mem.read_u32(addr + 0x0C) or 0
@@ -1645,6 +1659,8 @@ class FEFWTrainerApp:
         self.mem.write_u32(addr + 0x18, count)
         if dll_ver >= 2:
             self.mem.write_u32(addr + 0x28, btype)
+        if dll_ver >= 3:
+            self.mem.write_u32(addr + 0x2C, level)
         self.mem.write_u32(addr + 0x0C, (cur_req + 1) & 0xFFFFFFFF)
         if dll_ver < 2 and before_cnt is not None:
             self.root.after(200, lambda bc=before_cnt, bt=btype: self._patch_new_troops_battle_type(bc, bt))
@@ -1803,8 +1819,8 @@ class FEFWTrainerApp:
         if not addr and self.var_gmap_no_encount.get():
             messagebox.showwarning(
                 "未加载 Hook DLL",
-                "未检测到 gmap_no_encount.dll。\n"
-                "请先关闭游戏，在启动器启用「Gmap No Encounter」并重新 Build 一次后启动游戏。",
+                "未检测到 fefw_trainer_mods.dll。\n"
+                "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。",
             )
             return
         self._apply_gmap_no_encount()
@@ -1878,8 +1894,8 @@ class FEFWTrainerApp:
             ):
                 messagebox.showwarning(
                     "未加载 Hook DLL",
-                    "未检测到 exp_mastery_mult.dll。\n"
-                    "请先关闭游戏，在启动器启用「EXP & Mastery Multiplier」并重新 Build 一次后启动游戏。",
+                    "未检测到 fefw_trainer_mods.dll。\n"
+                    "请先关闭游戏，在启动器启用「FefwTrainerMods」并重新 Build 一次后启动游戏。",
                 )
 
     def _reset_mults(self):
@@ -1946,9 +1962,9 @@ class FEFWTrainerApp:
             return
         if not self._sync_level_up_ctrl() and self.var_levelup_auto.get():
             messagebox.showwarning(
-                "未加载新版 Hook DLL",
-                "未检测到新版 level_up_reroll.dll（缺少 g_level_up_ctrl）。\n"
-                "请先关闭游戏，用 level_up_reroll.new.dll 替换 level_up_reroll.dll 后重新启动游戏。",
+                "未加载 Mod DLL",
+                "未检测到 fefw_trainer_mods.dll（缺少 g_level_up_ctrl）。\n"
+                "请确认已启用 FefwTrainerMods 并在 EmblemWeave 中重新 Build 游戏。",
             )
 
     def _freeze_gmap_turn(self):
