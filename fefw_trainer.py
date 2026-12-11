@@ -78,6 +78,33 @@ DIVINE_SAND_LOCK_VAL = 100
 OFF_GOLD_VAL = 0x48           # uint32_t in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 GOLD_MAX = 9999999
 
+OFF_RELIANCE_IMPL_PTR = 0x80      # GameReliance::Impl* in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+OFF_RELIANCE_DATA_BEGIN = 0x08    # GameReliance::Impl::Data*
+OFF_RELIANCE_DATA_END = 0x10      # GameReliance::Impl::Data*
+RELIANCE_DATA_STRIDE = 0x38
+OFF_RELIANCE_AFFINITY = 0x0A      # uint8_t (1..4)
+OFF_RELIANCE_RANK = 0x0B          # uint8_t (0..4)
+OFF_RELIANCE_SCORE = 0x0C         # uint16_t
+OFF_RELIANCE_BONUS_SCORE = 0x0E   # uint16_t
+OFF_RELIANCE_PERSON_A = 0x18      # PersonData*
+OFF_RELIANCE_PERSON_B = 0x20      # PersonData*
+OFF_PERSON_RELIANCE_ALIAS = 0x110 # PersonData* canonical reliance person
+
+RELIANCE_AFFINITY_NAMES = {
+    0: "-",
+    1: "普通",
+    2: "微良",
+    3: "良好",
+    4: "最良",
+}
+RELIANCE_RANK_NAMES = {
+    1: "无 (1)",
+    2: "C (2)",
+    3: "B (3)",
+    4: "A (4)",
+    5: "S (5)",
+}
+
 UNIT_STRIDE = 0x8B0
 UNIT_COUNT = 250
 OFF_UNIT_PERSON = 0x188
@@ -726,6 +753,8 @@ class FEFWTrainerApp:
         self.recall_flag_overrides = {}  # flag_name -> 0 or 1
         self.part3_events_cache = None
         self.part3_win = None
+        self.support_win = None
+        self._support_on_unit_change = None
 
         self.var_god_player = tk.BooleanVar(value=True)
         self.var_god_ally = tk.BooleanVar(value=False)
@@ -1072,7 +1101,8 @@ class FEFWTrainerApp:
         self.lbl_detail.pack(side="left", fill="x", expand=True)
         ttk.Button(detail, text="选中单位属性+5", command=self._boost_selected_stats).pack(side="right", padx=(6, 0))
         ttk.Button(detail, text="还原正常能力", command=self._restore_selected_normal_stats).pack(side="right", padx=(6, 0))
-        ttk.Button(detail, text="选中熟练度拉满", command=self._max_selected_mastery).pack(side="right")
+        ttk.Button(detail, text="选中熟练度拉满", command=self._max_selected_mastery).pack(side="right", padx=(6, 0))
+        ttk.Button(detail, text="支援值编辑...", command=self._open_support_editor_window).pack(side="right")
 
         self.custom_encounter_panel = CustomEncounterPanel(
             self.tab_encounter,
@@ -2149,6 +2179,8 @@ class FEFWTrainerApp:
         vals = struct.unpack("<9h", raw)
         text = "  ".join(f"{name}:{val}" for name, val in zip(STAT_NAMES, vals))
         self.lbl_detail.config(text=text)
+        if self._support_on_unit_change is not None:
+            self._support_on_unit_change(unit)
 
     def _boost_selected_stats(self):
         unit = self._selected_unit_addr()
@@ -2183,33 +2215,46 @@ class FEFWTrainerApp:
     def _on_change_name_lang(self, _event=None):
         self.tree.heading("name", text=self._name_col_heading())
         self.last_ui_refresh = 0.0
+        if self._support_on_unit_change is not None and self.support_win and self.support_win.winfo_exists():
+            unit = self._selected_unit_addr()
+            if unit:
+                self._support_on_unit_change(unit, force=True)
 
     def _localize_person_name(self, raw_pid: str) -> str:
         if not raw_pid or raw_pid == "?":
             return raw_pid
+        lookup_pid = f"PID_{raw_pid[4:]}" if raw_pid.startswith("RID_") else raw_pid
         lang = self._current_name_lang()
-        entry = self.person_name_tables.get(raw_pid)
+        entry = self.person_name_tables.get(lookup_pid) or self.person_name_tables.get(raw_pid)
         if entry:
             localized = entry.get(lang) or entry.get("ja") or entry.get("en") or entry.get("zh")
             if localized:
                 return localized
-        if lang == "zh" and raw_pid.startswith("PID_"):
-            short_pid = raw_pid[4:]
+        if lang == "zh" and lookup_pid.startswith("PID_"):
+            short_pid = lookup_pid[4:]
             if short_pid in CHAR_CN_MAP:
                 return CHAR_CN_MAP[short_pid]
         return raw_pid
 
-    def _get_person_name(self, person_ptr: int) -> str:
+    def _get_person_raw_pid(self, person_ptr: int) -> str:
+        if not person_ptr:
+            return ""
         raw_pid = self.name_cache.get(person_ptr)
         if raw_pid is None:
             name_ptr = self.mem.read_u64(person_ptr + 8)
             if not name_ptr:
-                return "?"
+                return ""
             raw = self.mem.read_bytes(name_ptr, 96)
             if not raw:
-                return "?"
+                return ""
             raw_pid = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
             self.name_cache[person_ptr] = raw_pid
+        return raw_pid
+
+    def _get_person_name(self, person_ptr: int) -> str:
+        raw_pid = self._get_person_raw_pid(person_ptr)
+        if not raw_pid:
+            return "?"
         return self._localize_person_name(raw_pid)
 
     def _get_item_kind(self, rows: int, row_count: int, item_id: int):
@@ -2450,6 +2495,360 @@ class FEFWTrainerApp:
         if filtered_events:
             lb.selection_set(0)
             render_event()
+
+    def _get_reliance_impl(self):
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+        if not mgr:
+            return None
+        impl = self.mem.read_u64(mgr + OFF_RELIANCE_IMPL_PTR)
+        return impl or None
+
+    @staticmethod
+    def _normalize_person_id(raw_id: str) -> str:
+        if raw_id.startswith(("PID_", "RID_")):
+            return raw_id[4:]
+        return raw_id
+
+    def _get_person_match_keys(self, person_ptr: int):
+        if not person_ptr:
+            return set(), set()
+        ptrs = {person_ptr}
+        alias_ptr = self.mem.read_u64(person_ptr + OFF_PERSON_RELIANCE_ALIAS)
+        if alias_ptr and 0x10000 <= alias_ptr < 0x10000000000:
+            ptrs.add(alias_ptr)
+        pids = set()
+        for ptr in ptrs:
+            pid = self._get_person_raw_pid(ptr)
+            if pid:
+                pids.add(self._normalize_person_id(pid))
+        return ptrs, pids
+
+    def _collect_unit_force_map(self):
+        ptr_map = {}
+        pid_map = {}
+        units = self._get_units_base()
+        if not units:
+            return ptr_map, pid_map
+        force_labels = {
+            FORCE_PLAYER: "我方(出战)",
+            FORCE_RESERVE: "我方(营地)",
+            FORCE_ALLY: "友军",
+            FORCE_ENEMY: "敌方",
+        }
+        for _i, _u, person, kind, _block in self._iter_valid_units(units):
+            label = force_labels.get(kind, "其他")
+            ptrs, pids = self._get_person_match_keys(person)
+            for p in ptrs:
+                ptr_map.setdefault(p, (kind, label))
+            for pid in pids:
+                pid_map.setdefault(pid, (kind, label))
+        return ptr_map, pid_map
+
+    def _read_unit_support_entries(self, unit_addr: int):
+        if not unit_addr:
+            return [], "未选中单位"
+        person_ptr = self.mem.read_u64(unit_addr + OFF_UNIT_PERSON)
+        if not person_ptr:
+            return [], "该单位无角色数据"
+        impl = self._get_reliance_impl()
+        if not impl:
+            return [], "未读取到支援数据（请先加载存档进入游戏）"
+        begin = self.mem.read_u64(impl + OFF_RELIANCE_DATA_BEGIN)
+        end = self.mem.read_u64(impl + OFF_RELIANCE_DATA_END)
+        if not begin or not end or end <= begin:
+            return [], "当前支援表为空"
+        total_bytes = end - begin
+        if total_bytes > 0x200000 or total_bytes % RELIANCE_DATA_STRIDE != 0:
+            return [], f"支援表大小异常 ({total_bytes:#x})"
+        raw = self.mem.read_bytes(begin, total_bytes)
+        if not raw:
+            return [], "读取支援表内存失败"
+
+        sel_ptrs, sel_pids = self._get_person_match_keys(person_ptr)
+        ptr_map, pid_map = self._collect_unit_force_map()
+        entries = []
+        count = total_bytes // RELIANCE_DATA_STRIDE
+        for idx in range(count):
+            off = idx * RELIANCE_DATA_STRIDE
+            pa, pb = struct.unpack_from("<QQ", raw, off + OFF_RELIANCE_PERSON_A)
+            if not pa or not pb:
+                continue
+            pid_a = self._get_person_raw_pid(pa)
+            pid_b = self._get_person_raw_pid(pb)
+            norm_a = self._normalize_person_id(pid_a) if pid_a else ""
+            norm_b = self._normalize_person_id(pid_b) if pid_b else ""
+            match_a = (pa in sel_ptrs) or (norm_a in sel_pids)
+            match_b = (pb in sel_ptrs) or (norm_b in sel_pids)
+            if match_a == match_b:
+                continue
+            partner_ptr = pb if match_a else pa
+            partner_pid = pid_b if match_a else pid_a
+            partner_norm = norm_b if match_a else norm_a
+            partner_name = self._localize_person_name(partner_pid) if partner_pid else "?"
+
+            affinity = raw[off + OFF_RELIANCE_AFFINITY]
+            rank = raw[off + OFF_RELIANCE_RANK]
+            score, bonus_score = struct.unpack_from("<HH", raw, off + OFF_RELIANCE_SCORE)
+
+            force_info = ptr_map.get(partner_ptr) or pid_map.get(partner_norm)
+            kind = force_info[0] if force_info else -1
+            status_label = force_info[1] if force_info else "未在队"
+
+            entries.append(
+                {
+                    "addr": begin + off,
+                    "partner_ptr": partner_ptr,
+                    "partner_pid": partner_pid,
+                    "partner_name": partner_name,
+                    "kind": kind,
+                    "status": status_label,
+                    "affinity": affinity,
+                    "rank": rank,
+                    "score": score,
+                    "bonus_score": bonus_score,
+                }
+            )
+        entries.sort(key=lambda e: (0 if e["kind"] in (FORCE_PLAYER, FORCE_RESERVE) else 1, e["partner_name"]))
+        return entries, ""
+
+    def _write_support_entry(self, entry_addr: int, score: int, rank: int | None = None) -> bool:
+        score = max(0, min(65535, int(score)))
+        ok = self.mem.write_u16(entry_addr + OFF_RELIANCE_SCORE, score)
+        if ok and rank is not None:
+            rank = max(0, min(255, int(rank)))
+            ok = self.mem.write_u8(entry_addr + OFF_RELIANCE_RANK, rank)
+        return ok
+
+    def _open_support_editor_window(self):
+        unit = self._selected_unit_addr()
+        if self.support_win and self.support_win.winfo_exists():
+            self.support_win.lift()
+            if unit and self._support_on_unit_change is not None:
+                self._support_on_unit_change(unit, force=True)
+            return
+        if not unit:
+            messagebox.showinfo("提示", "请先在上方单位列表中选择一个同伴。")
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title("支援值编辑（单个 / 批量）")
+        win.geometry("760x560")
+        win.minsize(660, 460)
+        win.resizable(True, True)
+        self.support_win = win
+
+        state = {
+            "unit_addr": unit,
+            "all_entries": [],
+            "visible_entries": [],
+        }
+
+        var_follow = tk.BooleanVar(value=True)
+        var_only_party = tk.BooleanVar(value=False)
+        var_search = tk.StringVar()
+        var_score = tk.StringVar(value="3200")
+        rank_options = {
+            "不修改": None,
+            "无 (1)": 1,
+            "C (2)": 2,
+            "B (3)": 3,
+            "A (4)": 4,
+            "S (5)": 5,
+        }
+        var_rank = tk.StringVar(value="不修改")
+
+        top_bar = ttk.Frame(win)
+        top_bar.pack(fill="x", padx=10, pady=(10, 4))
+        lbl_unit = ttk.Label(top_bar, text="当前同伴: -", font=("Microsoft YaHei UI", 10, "bold"))
+        lbl_unit.pack(side="left")
+        ttk.Checkbutton(top_bar, text="跟随主界面选中单位", variable=var_follow).pack(side="right")
+
+        filter_bar = ttk.Frame(win)
+        filter_bar.pack(fill="x", padx=10, pady=(0, 6))
+        ttk.Label(filter_bar, text="搜索对方同伴:").pack(side="left")
+        ttk.Entry(filter_bar, textvariable=var_search, width=20).pack(side="left", padx=(4, 12))
+        ttk.Checkbutton(filter_bar, text="仅显示当前在队同伴", variable=var_only_party).pack(side="left")
+        ttk.Button(filter_bar, text="刷新", command=lambda: reload_entries()).pack(side="right")
+
+        cols = ("partner", "status", "affinity", "rank", "score")
+        tree_frame = ttk.Frame(win)
+        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        stree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="extended")
+        stree.heading("partner", text="对方同伴")
+        stree.heading("status", text="状态")
+        stree.heading("affinity", text="相性")
+        stree.heading("rank", text="支援等级")
+        stree.heading("score", text="当前支援值")
+        stree.column("partner", width=220, anchor="w")
+        stree.column("status", width=100, anchor="center")
+        stree.column("affinity", width=80, anchor="center")
+        stree.column("rank", width=90, anchor="center")
+        stree.column("score", width=110, anchor="center")
+        ysb = ttk.Scrollbar(tree_frame, orient="vertical", command=stree.yview)
+        stree.configure(yscrollcommand=ysb.set)
+        stree.pack(side="left", fill="both", expand=True)
+        ysb.pack(side="right", fill="y")
+
+        edit_box = ttk.LabelFrame(win, text="设置支援值（支持单选、Ctrl/Shift多选、或批量设置全部）")
+        edit_box.pack(fill="x", padx=10, pady=(0, 6))
+
+        row1 = ttk.Frame(edit_box)
+        row1.pack(fill="x", padx=8, pady=(6, 4))
+        ttk.Label(row1, text="支援值 (0~65535):").pack(side="left")
+        ent_score = ttk.Entry(row1, textvariable=var_score, width=10, justify="right")
+        ent_score.pack(side="left", padx=(4, 12))
+        ttk.Label(row1, text="支援等级:").pack(side="left")
+        ttk.Combobox(
+            row1,
+            textvariable=var_rank,
+            values=list(rank_options.keys()),
+            state="readonly",
+            width=10,
+        ).pack(side="left", padx=(4, 12))
+        ttk.Button(row1, text="设置选中", command=lambda: apply_to_selected()).pack(side="left", padx=(0, 6))
+        ttk.Button(row1, text="批量设置全部", command=lambda: apply_to_all()).pack(side="left")
+
+        row2 = ttk.Frame(edit_box)
+        row2.pack(fill="x", padx=8, pady=(0, 6))
+        ttk.Label(row2, text="快捷操作(选中):").pack(side="left", padx=(0, 6))
+        ttk.Button(row2, text="清零 (0)", command=lambda: apply_preset(0, 1)).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text="C (400)", command=lambda: apply_preset(400, 2)).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text="B (1400)", command=lambda: apply_preset(1400, 3)).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text="A (2400)", command=lambda: apply_preset(2400, 4)).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text="S (3200)", command=lambda: apply_preset(3200, 5)).pack(side="left", padx=(0, 12))
+        ttk.Button(row2, text="全选列表", command=lambda: stree.selection_set(stree.get_children())).pack(side="right")
+        ttk.Button(row2, text="取消选择", command=lambda: stree.selection_remove(*stree.selection())).pack(side="right", padx=(0, 6))
+
+        lbl_status = ttk.Label(win, text="提示: 单击选择单个同伴，Ctrl/Shift 多选，双击可读取该行支援值。", foreground="#555555")
+        lbl_status.pack(anchor="w", padx=10, pady=(0, 8))
+
+        def refresh_table():
+            q = var_search.get().strip().lower()
+            only_party = var_only_party.get()
+            selected_addrs = {
+                state["visible_entries"][int(iid)]["addr"]
+                for iid in stree.selection()
+                if iid.isdigit() and int(iid) < len(state["visible_entries"])
+            }
+            stree.delete(*stree.get_children())
+            visible = []
+            for e in state["all_entries"]:
+                if only_party and e["kind"] not in (FORCE_PLAYER, FORCE_RESERVE):
+                    continue
+                if q and q not in e["partner_name"].lower() and q not in e["partner_pid"].lower():
+                    continue
+                visible.append(e)
+            state["visible_entries"] = visible
+            to_select = []
+            for idx, e in enumerate(visible):
+                aff_str = RELIANCE_AFFINITY_NAMES.get(e["affinity"], str(e["affinity"]))
+                rank_str = RELIANCE_RANK_NAMES.get(e["rank"], str(e["rank"]))
+                iid = str(idx)
+                stree.insert("", "end", iid=iid, values=(e["partner_name"], e["status"], aff_str, rank_str, e["score"]))
+                if e["addr"] in selected_addrs:
+                    to_select.append(iid)
+            if to_select:
+                stree.selection_set(to_select)
+
+        def reload_entries():
+            u = state["unit_addr"]
+            person_ptr = self.mem.read_u64(u + OFF_UNIT_PERSON) if u else 0
+            uname = self._get_person_name(person_ptr) if person_ptr else "-"
+            upid = self._get_person_raw_pid(person_ptr) if person_ptr else ""
+            lbl_unit.config(text=f"当前同伴: {uname}" + (f" ({upid})" if upid else ""))
+            entries, err = self._read_unit_support_entries(u)
+            state["all_entries"] = entries
+            refresh_table()
+            if err:
+                lbl_status.config(text=err, foreground="#b00020")
+            else:
+                lbl_status.config(text=f"共读取到 {len(entries)} 条支援关系（当前显示 {len(state['visible_entries'])} 条）。", foreground="#555555")
+
+        def parse_inputs():
+            try:
+                val = int(var_score.get().strip())
+                if not (0 <= val <= 65535):
+                    raise ValueError
+            except ValueError:
+                messagebox.showwarning("输入无效", "请输入 0 到 65535 之间的整数作为支援值。", parent=win)
+                return None, None
+            return val, rank_options.get(var_rank.get())
+
+        def apply_entries(entries, score: int, rank: int | None):
+            if not entries:
+                messagebox.showinfo("提示", "没有可修改的同伴条目。", parent=win)
+                return
+            ok_cnt = 0
+            for e in entries:
+                if self._write_support_entry(e["addr"], score, rank):
+                    ok_cnt += 1
+            reload_entries()
+            rank_msg = f"，等级={rank}" if rank is not None else ""
+            lbl_status.config(text=f"已成功更新 {ok_cnt} 名同伴的支援值 (支援值={score}{rank_msg})。", foreground="#1b5e20")
+
+        def apply_to_selected():
+            sel = stree.selection()
+            if not sel:
+                messagebox.showinfo("提示", "请先在列表中选择至少一个同伴，或点击「批量设置全部」。", parent=win)
+                return
+            score, rank = parse_inputs()
+            if score is None:
+                return
+            targets = [state["visible_entries"][int(iid)] for iid in sel if iid.isdigit() and int(iid) < len(state["visible_entries"])]
+            apply_entries(targets, score, rank)
+
+        def apply_to_all():
+            score, rank = parse_inputs()
+            if score is None:
+                return
+            apply_entries(list(state["visible_entries"]), score, rank)
+
+        def apply_preset(score: int, rank: int | None):
+            sel = stree.selection()
+            if not sel:
+                messagebox.showinfo("提示", "请先在列表中选择至少一个同伴。", parent=win)
+                return
+            var_score.set(str(score))
+            if rank is not None:
+                for label, rval in rank_options.items():
+                    if rval == rank:
+                        var_rank.set(label)
+                        break
+            targets = [state["visible_entries"][int(iid)] for iid in sel if iid.isdigit() and int(iid) < len(state["visible_entries"])]
+            apply_entries(targets, score, rank)
+
+        def on_double_click(_event=None):
+            sel = stree.selection()
+            if not sel:
+                return
+            iid = sel[0]
+            if iid.isdigit() and int(iid) < len(state["visible_entries"]):
+                e = state["visible_entries"][int(iid)]
+                var_score.set(str(e["score"]))
+                for label, rval in rank_options.items():
+                    if rval == e["rank"]:
+                        var_rank.set(label)
+                        break
+
+        def on_unit_change(new_unit: int, force: bool = False):
+            if not win.winfo_exists():
+                return
+            if not force and (not var_follow.get() or new_unit == state["unit_addr"]):
+                return
+            state["unit_addr"] = new_unit
+            reload_entries()
+
+        def on_close_win():
+            self._support_on_unit_change = None
+            win.destroy()
+
+        self._support_on_unit_change = on_unit_change
+        win.protocol("WM_DELETE_WINDOW", on_close_win)
+        stree.bind("<Double-1>", on_double_click)
+        ent_score.bind("<Return>", lambda _e: apply_to_selected())
+        var_search.trace_add("write", lambda *_: refresh_table())
+        var_only_party.trace_add("write", lambda *_: refresh_table())
+        reload_entries()
 
     def _process_frame(self):
         if not self.mem.attach("fefw.exe"):
