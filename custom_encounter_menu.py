@@ -478,7 +478,7 @@ class MemoryLink:
 
 
 class CustomEncounterPanel(ttk.Frame):
-    """可嵌入金手指或独立运行的自定义遭遇战选敌面板。"""
+    """可嵌入修改器或独立运行的自定义遭遇战选敌面板。"""
 
     STATUS_KEYS = {
         0: "ce.status_idle",
@@ -792,7 +792,7 @@ class CustomEncounterPanel(ttk.Frame):
             self.lbl_hook_status.config(text=text, foreground=color)
 
     def sync_from_trainer(self, game_attached: bool):
-        """供主金手指在轮询帧中同步连接状态与替换统计，避免重复抓取进程。"""
+        """供主修改器在轮询帧中同步连接状态与替换统计，避免重复抓取进程。"""
         if not game_attached:
             self.link.close()
             self._synced_pid = None

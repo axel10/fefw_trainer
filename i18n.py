@@ -56,7 +56,7 @@ RELIANCE_RANK_I18N = {
 TRANSLATIONS: dict[str, dict[str, str]] = {
     # App / Top bar
     "app.title": {
-        "zh": "FEFW 火焰纹章：万紫千红 金手指 v1.0",
+        "zh": "FEFW 火焰纹章：万紫千红 修改器 v1.0",
         "ja": "FEFW ファイアーエムブレム リアルタイムトレーナー v1.0",
         "en": "FEFW Real-Time Trainer v1.0",
     },
@@ -498,7 +498,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Boosted all stats by +10 (cap 99) for {n} player unit(s).",
     },
     "msg.confirm_restore_all": {
-        "zh": "将按各角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除金手指和加点道具的额外属性。\n\n确定要还原所有我方角色吗？",
+        "zh": "将按各角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除修改器和加点道具的额外属性。\n\n确定要还原所有我方角色吗？",
         "ja": "各ユニットの【現在Lv】と【現在兵種+個人成長率】の期待値で能力を再計算し、チートやドーピングによる増加分をリセットします。\n\n自軍全員を元に戻しますか？",
         "en": "Recalculate stats from each unit's current level and class/personal growth rates, removing trainer and stat-booster bonuses.\n\nRestore all player units?",
     },
@@ -518,7 +518,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Set EXP to 99 for {n} player unit(s).",
     },
     "msg.confirm_restore_one": {
-        "zh": "将按该角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除金手指和加点道具的额外属性。\n\n确定要还原吗？",
+        "zh": "将按该角色【当前等级】与【当前职业+个人成长率】的正常期望值重算能力，清除修改器和加点道具的额外属性。\n\n确定要还原吗？",
         "ja": "このユニットの【現在Lv】と【現在兵種+個人成長率】の期待値で能力を再計算し、チートやドーピングによる増加分をリセットします。\n\n元に戻しますか？",
         "en": "Recalculate stats from this unit's current level and class/personal growth rates, removing trainer and stat-booster bonuses.\n\nRestore this unit?",
     },

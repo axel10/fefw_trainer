@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-FEFW (Fire Emblem: Fortune's Weave / 火焰纹章：万紫千红) 实时内存金手指
+FEFW (Fire Emblem: Fortune's Weave / 火焰纹章：万紫千红) 实时内存修改器
 适配 fefw-recomp (fefw.exe, update 131072)，无需重启游戏即可直接附加运行中的进程。
 """
 
@@ -667,7 +667,7 @@ class ProcessMemory:
 
 
 class TrainerCustomEncounterLink:
-    """将 CustomEncounterPanel 接入主金手指共享的 ProcessMemory 与 PE 导出表解析。"""
+    """将 CustomEncounterPanel 接入主修改器共享的 ProcessMemory 与 PE 导出表解析。"""
 
     def __init__(self, mem: ProcessMemory):
         self.mem = mem
