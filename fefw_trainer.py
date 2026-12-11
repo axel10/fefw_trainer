@@ -75,6 +75,8 @@ GMAP_RESONANCE_PARAMS = (
 OFF_DIVINE_SAND_PTR = 0xA0
 OFF_DIVINE_SAND_VAL = 0x68    # uint32_t
 DIVINE_SAND_LOCK_VAL = 100
+OFF_GOLD_VAL = 0x48           # uint32_t in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+GOLD_MAX = 9999999
 
 UNIT_STRIDE = 0x8B0
 UNIT_COUNT = 250
@@ -743,6 +745,8 @@ class FEFWTrainerApp:
         self.var_gmap_spawn_btype = tk.StringVar(value="棋盘地图战")
         self.var_gmap_spawn_count = tk.StringVar(value="3")
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
+        self.var_gold_input = tk.StringVar(value=str(GOLD_MAX))
+        self.var_lock_gold = tk.BooleanVar(value=False)
         self.var_recall_gender = tk.IntVar(value=0)
         self.var_exp_mult = tk.StringVar(value="1")
         self.var_class_mult = tk.StringVar(value="1")
@@ -911,6 +915,23 @@ class FEFWTrainerApp:
         ttk.Button(bframe, text="刷新我方行动", command=self._refresh_all_actions).pack(side="left", padx=(0, 6))
         ttk.Button(bframe, text="重置峰值血量", command=self._reset_peak_hp).pack(side="left", padx=(0, 6))
         ttk.Button(bframe, text="全员还原正常能力", command=self._restore_all_normal_stats).pack(side="left")
+
+        gold_frame = ttk.LabelFrame(tab_main, text="金钱编辑（军资金 / 所持金）")
+        gold_frame.pack(fill="x", **pad)
+
+        gframe = ttk.Frame(gold_frame)
+        gframe.pack(fill="x", padx=10, pady=6)
+        self.lbl_gold_cur = ttk.Label(gframe, text="当前金钱: - G", width=22)
+        self.lbl_gold_cur.pack(side="left", padx=(0, 8))
+        ent_gold = ttk.Entry(gframe, textvariable=self.var_gold_input, width=11, justify="right")
+        ent_gold.pack(side="left")
+        ent_gold.bind("<Return>", lambda _e: self._apply_custom_gold())
+        ttk.Label(gframe, text="G").pack(side="left", padx=(2, 8))
+        ttk.Button(gframe, text="读取", command=self._fill_gold_from_current).pack(side="left", padx=(0, 4))
+        ttk.Button(gframe, text="设置", command=self._apply_custom_gold).pack(side="left", padx=(0, 6))
+        ttk.Button(gframe, text="+100000", command=lambda: self._add_gold(100000)).pack(side="left", padx=(0, 6))
+        ttk.Button(gframe, text="最大 (9999999)", command=lambda: self._set_gold(GOLD_MAX)).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(gframe, text="锁定金钱为 9999999", variable=self.var_lock_gold).pack(side="left")
 
         date_frame = ttk.LabelFrame(tab_gmap, text="大地图日期控制（倒转 / 修改，建议先手动存档）")
         date_frame.pack(fill="x", **pad)
@@ -1652,6 +1673,72 @@ class FEFWTrainerApp:
         if cur is not None and cur <= 10000 and cur != DIVINE_SAND_LOCK_VAL:
             self.mem.write_u32(sub + OFF_DIVINE_SAND_VAL, DIVINE_SAND_LOCK_VAL)
 
+    def _get_gold(self):
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+        if not mgr:
+            return None
+        val = self.mem.read_u32(mgr + OFF_GOLD_VAL)
+        if val is None or val > GOLD_MAX:
+            return None
+        return val
+
+    def _set_gold(self, value: int, silent: bool = False) -> bool:
+        if not self.mem.pid:
+            if not silent:
+                messagebox.showwarning("提示", "游戏进程未连接。")
+            return False
+        mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+        if not mgr:
+            if not silent:
+                messagebox.showwarning("提示", "尚未读取到全局数据，请先加载存档。")
+            return False
+        clamped = max(0, min(GOLD_MAX, int(value)))
+        ok = self.mem.write_u32(mgr + OFF_GOLD_VAL, clamped)
+        if ok:
+            self._refresh_gold_label()
+            if not silent:
+                self.var_gold_input.set(str(clamped))
+        elif not silent:
+            messagebox.showerror("错误", "写入金钱失败。")
+        return ok
+
+    def _refresh_gold_label(self):
+        val = self._get_gold()
+        if val is None:
+            self.lbl_gold_cur.config(text="当前金钱: - G")
+        else:
+            self.lbl_gold_cur.config(text=f"当前金钱: {val:,} G")
+
+    def _fill_gold_from_current(self):
+        val = self._get_gold()
+        if val is None:
+            messagebox.showwarning("提示", "当前未连接到存档或读取金钱失败。")
+            return
+        self.var_gold_input.set(str(val))
+
+    def _apply_custom_gold(self):
+        raw = self.var_gold_input.get().strip().replace(",", "")
+        try:
+            val = int(raw)
+        except ValueError:
+            messagebox.showerror("错误", f"无效的金钱数值: {raw}")
+            return
+        self._set_gold(val)
+
+    def _add_gold(self, delta: int):
+        cur = self._get_gold()
+        if cur is None:
+            messagebox.showwarning("提示", "当前未连接到存档或读取金钱失败。")
+            return
+        self._set_gold(cur + delta)
+
+    def _lock_gold(self):
+        if not self.var_lock_gold.get():
+            return
+        cur = self._get_gold()
+        if cur is not None and cur != GOLD_MAX:
+            self._set_gold(GOLD_MAX, silent=True)
+
     def _resolve_gmap_no_encount_ctrl(self):
         if not self.mem.pid:
             self.gmap_no_encount_ctrl_addr = None
@@ -2378,6 +2465,7 @@ class FEFWTrainerApp:
             self.level_up_ctrl_pid = None
             self.lbl_status.config(text="未检测到 fefw.exe（请先启动游戏）", foreground="#b00020")
             self.lbl_counts.config(text="我方(出战): -   我方(营地): -   敌方: -   友军: -")
+            self.lbl_gold_cur.config(text="当前金钱: - G")
             self.lbl_gmap_date.config(text="当前日期: -   |   截止日期: -")
             self.lbl_recall_ctrl.config(text="Hook 未连接", foreground="#666666")
             self.lbl_mult_ctrl.config(text="Hook 未连接", foreground="#666666")
@@ -2411,6 +2499,8 @@ class FEFWTrainerApp:
         self._apply_gmap_free_resonance()
         self._apply_anna_shop_all()
         self._lock_divine_sand()
+        self._lock_gold()
+        self._refresh_gold_label()
         self._refresh_gmap_date_label()
 
         self.lbl_status.config(text=f"已连接 fefw.exe (PID: {self.mem.pid}) - 实时监控中", foreground="#137333")
