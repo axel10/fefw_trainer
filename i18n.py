@@ -56,9 +56,9 @@ RELIANCE_RANK_I18N = {
 TRANSLATIONS: dict[str, dict[str, str]] = {
     # App / Top bar
     "app.title": {
-        "zh": "FEFW 火焰纹章：万紫千红 修改器 v1.0",
-        "ja": "FEFW ファイアーエムブレム リアルタイムトレーナー v1.0",
-        "en": "FEFW Real-Time Trainer v1.0",
+        "zh": "FEFW 火焰纹章：万紫千红 修改器 v1.2",
+        "ja": "FEFW ファイアーエムブレム リアルタイムトレーナー v1.2",
+        "en": "FEFW Real-Time Trainer v1.2",
     },
     "top.process_status": {
         "zh": "进程状态",
