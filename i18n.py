@@ -263,6 +263,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Unit Monitor (Select a Unit to Inspect / Enhance)",
     },
     "mon.name_lang": {"zh": "角色名语言:", "ja": "キャラ名言語:", "en": "Name Language:"},
+    "mon.search": {"zh": "搜索:", "ja": "検索:", "en": "Search:"},
     "mon.col_force": {"zh": "阵营", "ja": "所属", "en": "Force"},
     "mon.col_name": {"zh": "角色名", "ja": "名前", "en": "Name"},
     "mon.col_hp": {"zh": "当前HP", "ja": "現在HP", "en": "HP"},
@@ -276,6 +277,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "mon.restore_sel": {"zh": "还原正常能力", "ja": "正常能力に戻す", "en": "Restore Stats"},
     "mon.mastery_sel": {"zh": "选中熟练度拉满", "ja": "選択熟練度最大", "en": "Max Mastery"},
     "mon.support_edit": {"zh": "支援值编辑...", "ja": "支援値編集...", "en": "Support Editor..."},
+    "mon.recruit_ally": {"zh": "任意队友加入/离队...", "ja": "任意仲間加入/離脱...", "en": "Recruit / Dismiss..."},
 
     "force.player": {"zh": "我方(出战)", "ja": "自軍(出撃)", "en": "Player(Deploy)"},
     "force.reserve": {"zh": "我方(营地)", "ja": "自軍(拠点)", "en": "Player(Camp)"},
@@ -512,6 +514,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ja": "自軍 {n} 人の武器・魔法・兵種熟練度を最大（2560）にしました。",
         "en": "Maxed weapon/magic/class mastery (2560) for {n} player unit(s).",
     },
+    "msg.maxed_one_mastery": {
+        "zh": "已将该角色的全武器/魔法熟练度与全兵种熟练度拉满。",
+        "ja": "このユニットの全武器・魔法熟練度と全兵種熟練度を最大にしました。",
+        "en": "Maxed all weapon/magic and class mastery for this unit.",
+    },
     "msg.set_exp99": {
         "zh": "已将 {n} 名我方角色 EXP 设为 99。",
         "ja": "自軍 {n} 人の経験値を 99 に設定しました。",
@@ -643,6 +650,66 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Failed to read support table memory",
     },
     "sup.not_in_party": {"zh": "未在队", "ja": "未加入", "en": "Not in Party"},
+
+    # Recruit Ally Window
+    "rec.title": {
+        "zh": "任意队友加入 / 离队 [需要 Mod: FefwTrainerMods]",
+        "ja": "任意仲間加入 / 離脱 [Mod: FefwTrainerMods]",
+        "en": "Recruit / Dismiss Any Ally [Mod: FefwTrainerMods]",
+    },
+    "rec.tip": {
+        "zh": "提示：选择任意角色后点击「立即加入」或「踢出队伍（离队）」，然后切回游戏主窗口才会生效（恢复备份期间请勿关闭本窗口）。离队时会自动备份等级、兵种、能力、熟练度与装备，再次加入时自动恢复。",
+        "ja": "ヒント：任意のキャラを選択して「今すぐ加入」または「離脱させる」を押した後、ゲーム本編ウィンドウへ切り替えると反映されます（復元完了までこのウィンドウを閉じないでください）。離脱時にLv・兵種・能力・熟練度・装備を自動バックアップし、再加入時に復元します。",
+        "en": "Tip: Select any character, click 'Recruit Now' or 'Leave Party', then switch back to the game window for it to take effect (keep this window open until restore completes). Level, class, stats, mastery & items are backed up on leave and restored on re-recruit.",
+    },
+    "rec.search": {"zh": "搜索 (名称 / PID / 兵种):", "ja": "検索 (名前 / PID / 兵種):", "en": "Search (Name / PID / Class):"},
+    "rec.only_playable": {"zh": "仅显示主要队友 (41名)", "ja": "主要仲間のみ表示 (41名)", "en": "Playable Allies Only (41)"},
+    "rec.show_notice": {"zh": "显示入队弹窗", "ja": "加入通知を表示", "en": "Show Join Popup"},
+    "rec.refresh": {"zh": "刷新状态", "ja": "状態更新", "en": "Refresh"},
+    "rec.col_name": {"zh": "角色名", "ja": "キャラ名", "en": "Name"},
+    "rec.col_pid": {"zh": "PID", "ja": "PID", "en": "PID"},
+    "rec.col_job": {"zh": "初始兵种", "ja": "初期兵種", "en": "Base Class"},
+    "rec.col_status": {"zh": "当前状态", "ja": "状態", "en": "Status"},
+    "rec.join_btn": {"zh": "立即加入", "ja": "今すぐ加入", "en": "Recruit Now"},
+    "rec.leave_btn": {"zh": "踢出队伍 (离队)", "ja": "離脱させる", "en": "Leave Party"},
+    "rec.in_party": {"zh": "已在队中", "ja": "加入済み", "en": "In Party"},
+    "rec.in_party_deployed": {"zh": "已在队 (出战)", "ja": "加入済 (出撃中)", "en": "In Party (Deployed)"},
+    "rec.leave_deployed_blocked": {
+        "zh": "{name} 当前处于出战/编队状态，直接离队会导致进入大地图闪退。\n请先在游戏内将其从出战编队中撤下（移至替补/营地），再点击离队。",
+        "ja": "{name} は現在出撃・編成中のため、そのまま離脱させるとワールドマップ移行時にクラッシュします。\n先にゲーム内で編成から外してから離脱させてください。",
+        "en": "{name} is currently deployed in the active formation. Dismissing a deployed unit may crash when entering the World Map.\nPlease remove them from the active formation in-game first, then try again.",
+    },
+    "rec.status_deployed_block": {
+        "zh": "{name} 处于出战编队中，请先在游戏内撤下后再离队",
+        "ja": "{name} は出撃編成中のため、先にゲーム内で外してください",
+        "en": "{name} is in active formation; undeploy in-game before dismissing",
+    },
+    "rec.status_idle": {"zh": "就绪", "ja": "待機中", "en": "Ready"},
+    "rec.status_sending": {"zh": "正在请求加入: {name}（请切回游戏主窗口生效）...", "ja": "加入リクエスト送信中: {name}（ゲーム画面へ切り替えてください）...", "en": "Requesting recruit: {name} (switch to game window)..."},
+    "rec.status_leaving": {"zh": "正在请求离队: {name}（请切回游戏主窗口生效）...", "ja": "離脱リクエスト送信中: {name}（ゲーム画面へ切り替えてください）...", "en": "Requesting leave: {name} (switch to game window)..."},
+    "rec.status_ok": {"zh": "已加入队伍: {name}", "ja": "自軍に加入しました: {name}", "en": "Recruited: {name}"},
+    "rec.status_ok_restored": {"zh": "已加入队伍并恢复备份属性: {name}", "ja": "自軍に加入しバックアップを復元しました: {name}", "en": "Recruited & restored backup: {name}"},
+    "rec.status_left": {"zh": "已离队 (属性已备份): {name}", "ja": "離脱しました (能力バックアップ済): {name}", "en": "Dismissed (stats backed up): {name}"},
+    "rec.not_in_party_backup": {"zh": "未在队 (有备份)", "ja": "未加入 (控え有)", "en": "Not in Party (Backed up)"},
+    "rec.status_already": {"zh": "{name} 已在我方队伍中", "ja": "{name} は既に自軍にいます", "en": "{name} is already in your party"},
+    "rec.status_not_in_party": {"zh": "{name} 当前不在我方队伍中", "ja": "{name} は現在自軍にいません", "en": "{name} is not in your party"},
+    "rec.status_not_ready": {
+        "zh": "游戏尚未进入可加入状态（请先加载存档进入大地图或营地）",
+        "ja": "ゲームが加入可能な状態ではありません（セーブデータをロードしてください）",
+        "en": "Game is not ready (load a save into World Map or Camp first)",
+    },
+    "rec.status_no_pid": {"zh": "未在游戏 PersonFile 中找到 PID: {pid}", "ja": "ゲーム内の PersonFile に PID が見つかりません: {pid}", "en": "PID not found in game PersonFile: {pid}"},
+    "rec.status_timeout": {
+        "zh": "等待游戏响应中：请切回游戏主窗口使其生效（若仍无反应，请确认已加载最新 fefw_trainer_mods.dll）",
+        "ja": "ゲーム応答待ち：ゲーム本編ウィンドウへ切り替えてください（反応しない場合は最新の fefw_trainer_mods.dll を確認してください）",
+        "en": "Waiting for game: switch back to the game window (or ensure latest fefw_trainer_mods.dll is loaded).",
+    },
+    "rec.need_dll": {
+        "zh": "未检测到支持任意队友加入的 fefw_trainer_mods.dll（缺少 g_unit_recruit_ctrl）。\n请先关闭游戏，更新 mods\\FefwTrainerMods\\exefs\\fefw_trainer_mods.dll 后重启游戏。",
+        "ja": "任意仲間加入に対応した fefw_trainer_mods.dll（g_unit_recruit_ctrl）が検出されません。\nゲームを終了し、最新の fefw_trainer_mods.dll に更新して再起動してください。",
+        "en": "fefw_trainer_mods.dll with Recruit Ally support (g_unit_recruit_ctrl) was not detected.\nPlease close the game, update mods\\FefwTrainerMods\\exefs\\fefw_trainer_mods.dll, and relaunch.",
+    },
+    "rec.select_first": {"zh": "请先在列表中选择要加入的角色", "ja": "リストから加入させるキャラを選択してください", "en": "Please select a character from the list first."},
 
     # Custom Encounter Panel
     "ce.win_title": {

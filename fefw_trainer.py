@@ -7,6 +7,7 @@ FEFW (Fire Emblem: Fortune's Weave / 火焰纹章：万紫千红) 实时内存�
 import ctypes
 import ctypes.wintypes as wt
 from datetime import datetime, timedelta
+import json
 import os
 import struct
 import sys
@@ -18,6 +19,8 @@ from custom_encounter_menu import (
     CTRL_MAGIC as CE_CTRL_MAGIC,
     CTRL_SIZE_V1 as CE_CTRL_SIZE_V1,
     CustomEncounterPanel,
+    load_job_names as ce_load_job_names,
+    load_persons as ce_load_persons,
     pack_ctrl as ce_pack_ctrl,
     unpack_ctrl_v1 as ce_unpack_ctrl_v1,
 )
@@ -52,6 +55,8 @@ LEVEL_UP_CTRL_DLL = "fefw_trainer_mods.dll"
 LEVEL_UP_CTRL_MAGIC = 0x4352554C  # 'LURC'
 CUSTOM_ENCOUNT_DLL = "fefw_trainer_mods.dll"
 CUSTOM_ENCOUNT_EXPORT = "g_custom_encount_ctrl"
+UNIT_RECRUIT_DLL = "fefw_trainer_mods.dll"
+UNIT_RECRUIT_MAGIC = 0x54435255  # 'URCT'
 
 # Guest memory offsets (from fefw-recomp / CoreMods)
 MAIN_BASE = 0x7100000000
@@ -129,8 +134,12 @@ OFF_UNIT_HP = 0x1EC             # uint16_t
 OFF_UNIT_HP_PEAK_PAD = 0x1EE    # uint16_t
 OFF_UNIT_LEVEL = 0x1F2          # uint8_t
 OFF_UNIT_EXP = 0x1F8            # uint32_t (cumulative EXP: (lv - 1) * 100 + exp)
-OFF_UNIT_MASTERY = 0x202        # uint16_t[13]
+OFF_UNIT_MASTERY = 0x202        # uint16_t[13] (weapon/magic mastery EXP)
+OFF_UNIT_WEAPON_RANK = 0x21C    # uint8_t[13] (weapon/magic rank 0..12)
+OFF_UNIT_CLASS_MASTERY_BEGIN = 0x230  # uint16_t* (low 10 bits: class mastery EXP, high 6 bits: flags)
+OFF_UNIT_CLASS_MASTERY_END = 0x238    # uint16_t*
 OFF_UNIT_STAGE = 0x270          # uint8_t
+OFF_WEAPON_RANK_TABLE = 0x2219A58     # std::vector<int32_t> (weapon rank thresholds)
 OFF_FORCE_KIND = 0x10
 
 OFF_PERSON_BASE_LV = 0x1BA      # uint8_t
@@ -152,6 +161,9 @@ FORCE_OTHER = 3
 FORCE_RESERVE = 4
 
 MASTERY_CAP = 2560
+WEAPON_RANK_MAX = 12
+CLASS_MASTERY_EXP_MASK = 0x03FF
+CLASS_MASTERY_FLAG_MASK = 0xFC00
 STAT_NAMES = ("HP成长", "力", "魔", "技", "速", "守", "魔防", "幸", "魅/体")
 
 
@@ -644,6 +656,9 @@ class ProcessMemory:
         written = ctypes.c_size_t()
         return bool(k32.WriteProcessMemory(self.handle, ctypes.c_void_p(addr), raw, len(raw), ctypes.byref(written)))
 
+    def write_u64(self, addr: int, val: int) -> bool:
+        return self.write_bytes(addr, struct.pack("<Q", val & 0xFFFFFFFFFFFFFFFF))
+
     def write_u32(self, addr: int, val: int) -> bool:
         return self.write_bytes(addr, struct.pack("<I", val & 0xFFFFFFFF))
 
@@ -682,7 +697,7 @@ class TrainerCustomEncounterLink:
         self.ctrl_addr = 0
         self.ctrl_ver = 0
 
-    def attach(self) -> tuple[bool, str]:
+    def attach(self, lang: str = "zh") -> tuple[bool, str]:
         self.close()
         if not self.mem.attach("fefw.exe"):
             return False, "未找到运行中的 fefw.exe（请先启动游戏）"
@@ -747,6 +762,7 @@ class FEFWTrainerApp:
         self.mem = ProcessMemory()
         self.custom_encounter_link = TrainerCustomEncounterLink(self.mem)
         self.peak_hp = {}
+        self.exp_lock_state = {}
         self.last_units_ptr = None
         self.gmap_lock_snapshot = None
         self.gmap_move_entry = None
@@ -758,6 +774,7 @@ class FEFWTrainerApp:
         self.person_name_tables = _load_person_name_tables()
         self.last_ui_refresh = 0.0
         self.visible_units = []  # [(unit_addr, name, kind)]
+        self.last_preview_rows = []
         self.recall_ctrl_addr = None
         self.recall_ctrl_pid = None
         self.gmap_no_encount_ctrl_addr = None
@@ -768,11 +785,17 @@ class FEFWTrainerApp:
         self.exp_mastery_ctrl_pid = None
         self.level_up_ctrl_addr = None
         self.level_up_ctrl_pid = None
+        self.unit_recruit_ctrl_addr = None
+        self.unit_recruit_ctrl_pid = None
         self.custom_shops = {}  # shop_name -> {pid, vec_addr, orig_vec, alloc}
         self.recall_flag_overrides = {}  # flag_name -> 0 or 1
         self.part3_events_cache = None
         self.part3_win = None
         self.support_win = None
+        self.recruit_win = None
+        self.recruit_persons_cache = None
+        self.recruit_jobs_cache = None
+        self.recruit_backups = self._load_recruit_backups()
         self._support_on_unit_change = None
 
         self.var_god_player = tk.BooleanVar(value=True)
@@ -793,6 +816,8 @@ class FEFWTrainerApp:
         self.var_gmap_spawn_btype = tk.StringVar(value=self._t("spawn.btype_map"))
         self.var_gmap_spawn_count = tk.StringVar(value="3")
         self.var_gmap_spawn_level = tk.StringVar(value="0")
+        self.var_mon_search = tk.StringVar(value="")
+        self.var_mon_search.trace_add("write", lambda *_: setattr(self, "last_ui_refresh", 0.0))
         self.var_gmap_clear_count = tk.StringVar(value="3")
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
         self.var_gold_input = tk.StringVar(value=str(GOLD_MAX))
@@ -1181,6 +1206,8 @@ class FEFWTrainerApp:
         )
         cb_name_lang.pack(side="left", padx=(6, 0))
         cb_name_lang.bind("<<ComboboxSelected>>", self._on_change_name_lang)
+        self._bind_text(ttk.Label(mon_bar), "mon.search").pack(side="left", padx=(14, 0))
+        ttk.Entry(mon_bar, textvariable=self.var_mon_search, width=20).pack(side="left", padx=(6, 0))
 
         tree_wrap = ttk.Frame(list_frame)
         tree_wrap.pack(fill="both", expand=True, padx=8, pady=(6, 4))
@@ -1211,7 +1238,8 @@ class FEFWTrainerApp:
         self._bind_text(ttk.Button(detail, command=self._boost_selected_stats), "mon.boost_sel").pack(side="right", padx=(6, 0))
         self._bind_text(ttk.Button(detail, command=self._restore_selected_normal_stats), "mon.restore_sel").pack(side="right", padx=(6, 0))
         self._bind_text(ttk.Button(detail, command=self._max_selected_mastery), "mon.mastery_sel").pack(side="right", padx=(6, 0))
-        self._bind_text(ttk.Button(detail, command=self._open_support_editor_window), "mon.support_edit").pack(side="right")
+        self._bind_text(ttk.Button(detail, command=self._open_support_editor_window), "mon.support_edit").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail, command=self._open_recruit_ally_window), "mon.recruit_ally").pack(side="right")
 
         self.custom_encounter_panel = CustomEncounterPanel(
             self.tab_encounter,
@@ -2359,9 +2387,43 @@ class FEFWTrainerApp:
         self.peak_hp.pop(unit, None)
         return True
 
+    def _read_weapon_mastery_cap_and_rank(self):
+        begin = self.mem.read_u64(MAIN_BASE + OFF_WEAPON_RANK_TABLE)
+        end = self.mem.read_u64(MAIN_BASE + OFF_WEAPON_RANK_TABLE + 8)
+        if begin and end and end > begin and (end - begin) % 4 == 0:
+            total = (end - begin) // 4
+            if 0 < total <= 32:
+                count = min(total, WEAPON_RANK_MAX)
+                raw = self.mem.read_bytes(begin, count * 4)
+                if raw and len(raw) == count * 4:
+                    cap = struct.unpack_from("<i", raw, (count - 1) * 4)[0]
+                    if 0 < cap <= 0xFFFF:
+                        return cap, count
+        return MASTERY_CAP, WEAPON_RANK_MAX
+
     def _max_unit_mastery(self, unit: int):
-        raw = struct.pack("<13H", *([MASTERY_CAP] * 13))
-        return self.mem.write_bytes(unit + OFF_UNIT_MASTERY, raw)
+        cap, max_rank = self._read_weapon_mastery_cap_and_rank()
+        exp_raw = struct.pack("<13H", *([cap] * 13))
+        rank_raw = bytes([max_rank & 0xFF] * 13)
+        ok_exp = self.mem.write_bytes(unit + OFF_UNIT_MASTERY, exp_raw)
+        ok_rank = self.mem.write_bytes(unit + OFF_UNIT_WEAPON_RANK, rank_raw)
+
+        ok_cls = True
+        cls_begin = self.mem.read_u64(unit + OFF_UNIT_CLASS_MASTERY_BEGIN)
+        cls_end = self.mem.read_u64(unit + OFF_UNIT_CLASS_MASTERY_END)
+        if cls_begin and cls_end and cls_end > cls_begin:
+            cls_size = cls_end - cls_begin
+            if cls_size % 2 == 0 and cls_size <= 0x2000:
+                cls_raw = self.mem.read_bytes(cls_begin, cls_size)
+                if cls_raw and len(cls_raw) == cls_size:
+                    count = cls_size // 2
+                    vals = struct.unpack(f"<{count}H", cls_raw)
+                    maxed = [(v & CLASS_MASTERY_FLAG_MASK) | CLASS_MASTERY_EXP_MASK for v in vals]
+                    ok_cls = self.mem.write_bytes(cls_begin, struct.pack(f"<{count}H", *maxed))
+                else:
+                    ok_cls = False
+
+        return bool(ok_exp and ok_rank and ok_cls)
 
     def _boost_all_stats(self):
         units = self._get_units_base()
@@ -2459,8 +2521,10 @@ class FEFWTrainerApp:
 
     def _max_selected_mastery(self):
         unit = self._selected_unit_addr()
-        if unit:
-            self._max_unit_mastery(unit)
+        if not unit:
+            return
+        if self._max_unit_mastery(unit):
+            messagebox.showinfo(self._t("dlg.done"), self._t("msg.maxed_one_mastery"))
 
     def _current_name_lang(self) -> str:
         return self.name_lang_labels.get(self.var_name_lang.get(), "en")
@@ -3110,6 +3174,399 @@ class FEFWTrainerApp:
         var_only_party.trace_add("write", lambda *_: refresh_table())
         reload_entries()
 
+    def _recruit_backup_path(self) -> str:
+        base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(base_dir, "recruit_backup.json")
+
+    def _load_recruit_backups(self) -> dict:
+        path = self._recruit_backup_path()
+        if not os.path.exists(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_recruit_backups(self):
+        path = self._recruit_backup_path()
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.recruit_backups, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _read_guest_cstr(self, addr: int, max_len: int = 64) -> str:
+        if not addr or not (0x10000 <= addr < 0x10000000000):
+            return ""
+        raw = self.mem.read_bytes(addr, max_len)
+        if not raw:
+            return ""
+        return raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+
+    def _find_party_unit_info_by_pid(self, target_pid: str):
+        units = self._get_units_base()
+        if not units:
+            return None, None
+        norm_target = self._normalize_person_id(target_pid)
+        fallback = (None, None)
+        for _i, unit, person, kind, _block in self._iter_valid_units(units):
+            if kind not in (FORCE_PLAYER, FORCE_RESERVE, FORCE_OTHER):
+                continue
+            _ptrs, pids = self._get_person_match_keys(person)
+            if norm_target in pids:
+                if kind == FORCE_PLAYER:
+                    return unit, kind
+                if fallback[0] is None:
+                    fallback = (unit, kind)
+        return fallback
+
+    def _find_party_unit_by_pid(self, target_pid: str):
+        unit, _kind = self._find_party_unit_info_by_pid(target_pid)
+        return unit
+
+    def _backup_unit_snapshot(self, pid: str) -> bool:
+        unit = self._find_party_unit_by_pid(pid)
+        if not unit:
+            return False
+        stats_raw = self.mem.read_bytes(unit + OFF_UNIT_STATS, 18)
+        growth_raw = self.mem.read_bytes(unit + OFF_UNIT_GROWTH_ACC, 11)
+        mastery_raw = self.mem.read_bytes(unit + OFF_UNIT_MASTERY, 26)
+        weapon_rank_raw = self.mem.read_bytes(unit + OFF_UNIT_WEAPON_RANK, 13)
+        items_raw = self.mem.read_bytes(unit + 0x33C, 0xF0)
+        if not stats_raw or not growth_raw or not mastery_raw:
+            return False
+        job_ptr = self.mem.read_u64(unit + OFF_UNIT_JOB) or 0
+        job_alt_ptr = self.mem.read_u64(unit + OFF_UNIT_JOB_ALT) or 0
+        jid = self._read_guest_cstr(self.mem.read_u64(job_ptr + 0x08) or 0) if job_ptr else ""
+        self.recruit_backups[pid] = {
+            "jid": jid,
+            "job_ptr": job_ptr,
+            "job_alt_ptr": job_alt_ptr,
+            "level": self.mem.read_u8(unit + OFF_UNIT_LEVEL) or 1,
+            "exp": self.mem.read_u32(unit + OFF_UNIT_EXP) or 0,
+            "stage": self.mem.read_u8(unit + OFF_UNIT_STAGE) or 0,
+            "hp": self.mem.read_u16(unit + OFF_UNIT_HP) or 1,
+            "stats": list(struct.unpack("<9h", stats_raw)),
+            "growth_acc": list(struct.unpack("<11b", growth_raw)),
+            "mastery": list(struct.unpack("<13H", mastery_raw)),
+            "weapon_rank": list(weapon_rank_raw) if weapon_rank_raw and len(weapon_rank_raw) == 13 else [],
+            "items_hex": items_raw.hex() if items_raw else "",
+        }
+        self._save_recruit_backups()
+        return True
+
+    def _restore_unit_snapshot(self, pid: str) -> bool:
+        snap = self.recruit_backups.get(pid)
+        if not snap:
+            return False
+        unit = self._find_party_unit_by_pid(pid)
+        if not unit:
+            return False
+        job_ptr = snap.get("job_ptr") or 0
+        jid = snap.get("jid") or ""
+        if job_ptr and jid:
+            cur_jid = self._read_guest_cstr(self.mem.read_u64(job_ptr + 0x08) or 0)
+            if cur_jid == jid:
+                self.mem.write_u64(unit + OFF_UNIT_JOB, job_ptr)
+                self.mem.write_u64(unit + OFF_UNIT_JOB_ALT, snap.get("job_alt_ptr") or 0)
+        self.mem.write_u8(unit + OFF_UNIT_LEVEL, int(snap.get("level", 1)) & 0xFF)
+        self.mem.write_u32(unit + OFF_UNIT_EXP, int(snap.get("exp", 0)) & 0xFFFFFFFF)
+        self.mem.write_u8(unit + OFF_UNIT_STAGE, int(snap.get("stage", 0)) & 0xFF)
+        self.mem.write_u16(unit + OFF_UNIT_HP, int(snap.get("hp", 1)) & 0xFFFF)
+        stats = snap.get("stats")
+        if isinstance(stats, list) and len(stats) == 9:
+            self.mem.write_bytes(unit + OFF_UNIT_STATS, struct.pack("<9h", *stats))
+        growth_acc = snap.get("growth_acc")
+        if isinstance(growth_acc, list) and len(growth_acc) == 11:
+            self.mem.write_bytes(unit + OFF_UNIT_GROWTH_ACC, struct.pack("<11b", *growth_acc))
+        mastery = snap.get("mastery")
+        if isinstance(mastery, list) and len(mastery) == 13:
+            self.mem.write_bytes(unit + OFF_UNIT_MASTERY, struct.pack("<13H", *mastery))
+        weapon_rank = snap.get("weapon_rank")
+        if isinstance(weapon_rank, list) and len(weapon_rank) == 13:
+            self.mem.write_bytes(unit + OFF_UNIT_WEAPON_RANK, bytes(int(x) & 0xFF for x in weapon_rank))
+        items_hex = snap.get("items_hex")
+        if isinstance(items_hex, str) and len(items_hex) == 0xF0 * 2:
+            self.mem.write_bytes(unit + 0x33C, bytes.fromhex(items_hex))
+        return True
+
+    def _resolve_unit_recruit_ctrl(self):
+        if not self.mem.pid:
+            self.unit_recruit_ctrl_addr = None
+            self.unit_recruit_ctrl_pid = None
+            return None
+        if self.unit_recruit_ctrl_pid == self.mem.pid and self.unit_recruit_ctrl_addr:
+            if self.mem.read_u32(self.unit_recruit_ctrl_addr) == UNIT_RECRUIT_MAGIC:
+                return self.unit_recruit_ctrl_addr
+        info = find_module_info(self.mem.pid, UNIT_RECRUIT_DLL)
+        if not info:
+            self.unit_recruit_ctrl_addr = None
+            self.unit_recruit_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_unit_recruit_ctrl")
+        if rva is None:
+            self.unit_recruit_ctrl_addr = None
+            self.unit_recruit_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == UNIT_RECRUIT_MAGIC:
+            self.unit_recruit_ctrl_addr = addr
+            self.unit_recruit_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _open_recruit_ally_window(self):
+        if self.recruit_win and self.recruit_win.winfo_exists():
+            self.recruit_win.lift()
+            return
+
+        if self.recruit_persons_cache is None:
+            self.recruit_persons_cache = ce_load_persons()
+        if self.recruit_jobs_cache is None:
+            self.recruit_jobs_cache = ce_load_job_names()
+
+        win = tk.Toplevel(self.root)
+        win.title(self._t("rec.title"))
+        win.geometry("760x560")
+        win.minsize(640, 440)
+        win.resizable(True, True)
+        self.recruit_win = win
+
+        ttk.Label(win, text=self._t("rec.tip"), foreground="#444444", wraplength=720).pack(
+            fill="x", padx=10, pady=(10, 4)
+        )
+
+        var_search = tk.StringVar()
+        var_only_playable = tk.BooleanVar(value=True)
+        var_show_notice = tk.BooleanVar(value=False)
+
+        filter_bar = ttk.Frame(win)
+        filter_bar.pack(fill="x", padx=10, pady=(0, 6))
+        ttk.Label(filter_bar, text=self._t("rec.search")).pack(side="left")
+        ent_search = ttk.Entry(filter_bar, textvariable=var_search, width=22)
+        ent_search.pack(side="left", padx=(4, 12))
+        ttk.Checkbutton(filter_bar, text=self._t("rec.only_playable"), variable=var_only_playable).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(filter_bar, text=self._t("rec.show_notice"), variable=var_show_notice).pack(side="left")
+        ttk.Button(filter_bar, text=self._t("rec.refresh"), command=lambda: refresh_table()).pack(side="right")
+
+        cols = ("name", "pid", "job", "status")
+        tree_frame = ttk.Frame(win)
+        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        rtree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="browse")
+        rtree.heading("name", text=self._t("rec.col_name"))
+        rtree.heading("pid", text=self._t("rec.col_pid"))
+        rtree.heading("job", text=self._t("rec.col_job"))
+        rtree.heading("status", text=self._t("rec.col_status"))
+        rtree.column("name", width=160, anchor="w")
+        rtree.column("pid", width=230, anchor="w")
+        rtree.column("job", width=150, anchor="w")
+        rtree.column("status", width=110, anchor="center")
+        ysb = ttk.Scrollbar(tree_frame, orient="vertical", command=rtree.yview)
+        rtree.configure(yscrollcommand=ysb.set)
+        rtree.pack(side="left", fill="both", expand=True)
+        ysb.pack(side="right", fill="y")
+
+        bottom = ttk.Frame(win)
+        bottom.pack(fill="x", padx=10, pady=(0, 10))
+        lbl_status = ttk.Label(bottom, text=self._t("rec.status_idle"), foreground="#333333")
+        lbl_status.pack(side="left", fill="x", expand=True)
+        btn_join = ttk.Button(bottom, text=self._t("rec.join_btn"), command=lambda: send_action(is_leave=False))
+        btn_join.pack(side="right")
+        btn_leave = ttk.Button(bottom, text=self._t("rec.leave_btn"), command=lambda: send_action(is_leave=True))
+        btn_leave.pack(side="right", padx=(0, 6))
+
+        state = {"visible": [], "pending_req": None}
+
+        def get_lang_key():
+            return self.var_name_lang.get() if hasattr(self, "var_name_lang") else "zh"
+
+        def refresh_table():
+            if not win.winfo_exists():
+                return
+            for iid in rtree.get_children():
+                rtree.delete(iid)
+            state["visible"].clear()
+
+            lang = get_lang_key()
+            q = var_search.get().strip().lower()
+            only_playable = var_only_playable.get()
+            persons = self.recruit_persons_cache or []
+            pool = persons[:41] if only_playable else [p for p in persons if p[2]]
+
+            _ptr_map, pid_map = self._collect_unit_force_map() if self.mem.pid else ({}, {})
+            for names, pid, jid in pool:
+                name = names.get(lang) or names.get("zh") or names.get("en") or pid[4:]
+                job_dict = (self.recruit_jobs_cache or {}).get(jid, {})
+                job_name = job_dict.get(lang) or job_dict.get("zh") or jid
+                if q:
+                    hay = f"{name} {pid} {jid} {job_name}".lower()
+                    if q not in hay:
+                        continue
+                force_info = pid_map.get(self._normalize_person_id(pid))
+                if force_info:
+                    kind, label = force_info
+                    if kind == FORCE_PLAYER:
+                        status_str = self._t("rec.in_party_deployed")
+                    elif kind in (FORCE_RESERVE, FORCE_OTHER):
+                        status_str = self._t("rec.in_party")
+                    else:
+                        status_str = label
+                elif pid in self.recruit_backups:
+                    status_str = self._t("rec.not_in_party_backup")
+                else:
+                    status_str = self._t("sup.not_in_party")
+                idx = len(state["visible"])
+                state["visible"].append((name, pid, jid))
+                rtree.insert("", "end", iid=str(idx), values=(name, pid, job_name, status_str))
+
+        def poll_recruit_ack(
+            addr: int,
+            target_req: int,
+            name: str,
+            pid: str,
+            is_leave: bool,
+            deadline: float,
+            timed_out: bool = False,
+        ):
+            if not win.winfo_exists() or state["pending_req"] != target_req:
+                return
+            if not self.mem.pid or self._resolve_unit_recruit_ctrl() != addr:
+                state["pending_req"] = None
+                btn_join.config(state="normal")
+                btn_leave.config(state="normal")
+                return
+            ack = self.mem.read_u32(addr + 0x10)
+            if ack == target_req:
+                state["pending_req"] = None
+                last_status = self.mem.read_u32(addr + 0x18) or 0
+                if last_status == 1:
+                    if is_leave:
+                        lbl_status.config(text=self._t("rec.status_left", name=name), foreground="#0b7a3e")
+                        win.after(250, refresh_table)
+                    elif pid in self.recruit_backups:
+                        def verify_restore(checks_left: int = 10):
+                            if not win.winfo_exists() or state["pending_req"] is not None or not self.mem.pid:
+                                return
+                            snap = self.recruit_backups.get(pid)
+                            if snap:
+                                unit = self._find_party_unit_by_pid(pid)
+                                if unit:
+                                    cur_lv = self.mem.read_u8(unit + OFF_UNIT_LEVEL)
+                                    cur_exp = self.mem.read_u32(unit + OFF_UNIT_EXP)
+                                    need_reapply = (
+                                        cur_lv != (int(snap.get("level", 1)) & 0xFF)
+                                        or cur_exp != (int(snap.get("exp", 0)) & 0xFFFFFFFF)
+                                    )
+                                    if not need_reapply:
+                                        items_hex = snap.get("items_hex")
+                                        if isinstance(items_hex, str) and len(items_hex) == 0xF0 * 2 and any(b != "0" for b in items_hex):
+                                            cur_items = self.mem.read_bytes(unit + 0x33C, 0xF0)
+                                            if cur_items is not None and not any(cur_items):
+                                                need_reapply = True
+                                    if need_reapply:
+                                        self._restore_unit_snapshot(pid)
+                            if checks_left > 1:
+                                win.after(500, lambda: verify_restore(checks_left - 1))
+
+                        def finish_restore(tries_left: int = 120):
+                            if not win.winfo_exists() or state["pending_req"] is not None or not self.mem.pid:
+                                return
+                            if self._restore_unit_snapshot(pid):
+                                lbl_status.config(text=self._t("rec.status_ok_restored", name=name), foreground="#0b7a3e")
+                                refresh_table()
+                                win.after(500, lambda: verify_restore(10))
+                            elif tries_left > 0:
+                                win.after(100, lambda: finish_restore(tries_left - 1))
+                            else:
+                                lbl_status.config(text=self._t("rec.status_ok", name=name), foreground="#0b7a3e")
+                                refresh_table()
+                        win.after(150, finish_restore)
+                    else:
+                        lbl_status.config(text=self._t("rec.status_ok", name=name), foreground="#0b7a3e")
+                        win.after(250, refresh_table)
+                elif last_status == 4:
+                    lbl_status.config(text=self._t("rec.status_already", name=name), foreground="#8a5a00")
+                    refresh_table()
+                elif last_status == 5:
+                    lbl_status.config(text=self._t("rec.status_not_in_party", name=name), foreground="#8a5a00")
+                    refresh_table()
+                elif last_status == 2:
+                    lbl_status.config(text=self._t("rec.status_not_ready"), foreground="#b00020")
+                elif last_status == 3:
+                    lbl_status.config(text=self._t("rec.status_no_pid", pid=pid), foreground="#b00020")
+                else:
+                    lbl_status.config(text=self._t("rec.status_idle"), foreground="#333333")
+                btn_join.config(state="normal")
+                btn_leave.config(state="normal")
+                return
+            if not timed_out and time.time() >= deadline:
+                timed_out = True
+                lbl_status.config(text=self._t("rec.status_timeout"), foreground="#b00020")
+                btn_join.config(state="normal")
+                btn_leave.config(state="normal")
+            delay = 200 if timed_out else 40
+            win.after(delay, lambda: poll_recruit_ack(addr, target_req, name, pid, is_leave, deadline, timed_out))
+
+        def send_action(is_leave: bool = False):
+            sel = rtree.selection()
+            if not sel:
+                messagebox.showinfo(self._t("dlg.notice"), self._t("rec.select_first"), parent=win)
+                return
+            idx = int(sel[0])
+            if idx < 0 or idx >= len(state["visible"]):
+                return
+            name, pid, _jid = state["visible"][idx]
+
+            if not self.mem.pid:
+                messagebox.showinfo(self._t("dlg.notice"), self._t("dlg.not_attached"), parent=win)
+                return
+            addr = self._resolve_unit_recruit_ctrl()
+            if not addr:
+                messagebox.showwarning(self._t("dlg.need_mod"), self._t("rec.need_dll"), parent=win)
+                return
+
+            if is_leave:
+                _u, cur_kind = self._find_party_unit_info_by_pid(pid)
+                if cur_kind == FORCE_PLAYER:
+                    lbl_status.config(
+                        text=self._t("rec.status_deployed_block", name=name),
+                        foreground="#b00020",
+                    )
+                    messagebox.showwarning(
+                        self._t("dlg.notice"),
+                        self._t("rec.leave_deployed_blocked", name=name),
+                        parent=win,
+                    )
+                    return
+                self._backup_unit_snapshot(pid)
+
+            pid_bytes = pid.encode("utf-8")[:95]
+            buf = pid_bytes + b"\x00" * (96 - len(pid_bytes))
+            cur_req = self.mem.read_u32(addr + 0x0C) or 0
+            next_req = (cur_req + 1) & 0xFFFFFFFF
+            mode_val = 2 if is_leave else (1 if var_show_notice.get() else 0)
+
+            self.mem.write_u32(addr + 0x14, mode_val)
+            if not self.mem.write_bytes(addr + 0x20, buf):
+                lbl_status.config(text=self._t("ce.err_write_dll"), foreground="#b00020")
+                return
+            state["pending_req"] = next_req
+            self.mem.write_u32(addr + 0x0C, next_req)
+            btn_join.config(state="disabled")
+            btn_leave.config(state="disabled")
+            key = "rec.status_leaving" if is_leave else "rec.status_sending"
+            lbl_status.config(text=self._t(key, name=name), foreground="#0b5394")
+            poll_recruit_ack(addr, next_req, name, pid, is_leave, time.time() + 5.0)
+
+        rtree.bind("<Double-1>", lambda _e: send_action(is_leave=False))
+        var_search.trace_add("write", lambda *_: refresh_table())
+        var_only_playable.trace_add("write", lambda *_: refresh_table())
+        ent_search.focus_set()
+        refresh_table()
+
     def _process_frame(self):
         if not self.mem.attach("fefw.exe"):
             self.recall_ctrl_addr = None
@@ -3122,6 +3579,8 @@ class FEFWTrainerApp:
             self.exp_mastery_ctrl_pid = None
             self.level_up_ctrl_addr = None
             self.level_up_ctrl_pid = None
+            self.unit_recruit_ctrl_addr = None
+            self.unit_recruit_ctrl_pid = None
             self.lbl_status.config(text=self._t("status.not_found"), foreground="#b00020")
             self.lbl_counts.config(text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
             self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
@@ -3149,6 +3608,7 @@ class FEFWTrainerApp:
 
         if self.last_units_ptr != units:
             self.peak_hp.clear()
+            self.exp_lock_state.clear()
             self.gmap_lock_snapshot = None
             self.gmap_move_entry = None
             self.gmap_resonance_entries.clear()
@@ -3186,8 +3646,12 @@ class FEFWTrainerApp:
         weaken_enemy = self.var_weaken_enemy.get()
         inf_action = self.var_inf_action.get()
         lock_exp = self.var_lock_exp.get()
+        if not lock_exp and self.exp_lock_state:
+            self.exp_lock_state.clear()
         any_inf = self.var_inf_weapons.get() or self.var_inf_magic.get() or self.var_inf_medicine.get()
+        now = time.monotonic()
 
+        mon_q = self.var_mon_search.get().strip().lower()
         for i, unit, person, kind, block in self._iter_valid_units(units):
             hp = struct.unpack("<H", block[0x64:0x66])[0]
             lv = block[0x6A]
@@ -3214,10 +3678,18 @@ class FEFWTrainerApp:
                     self.mem.write_bytes(unit + OFF_UNIT_FLAGS, struct.pack("<I", flags & ~0x01000001))
 
             if kind in (FORCE_PLAYER, FORCE_RESERVE) and lock_exp and 1 <= lv < 99:
+                prev_lv, cooldown_until, prev_total_exp = self.exp_lock_state.get(key, (lv, 0.0, total_exp))
+                if lv > prev_lv:
+                    # Wait for the post-battle EXP animation/reward sequence to finish before topping up to 99 again.
+                    cooldown_until = now + 3.0
+                elif total_exp != prev_total_exp and now < cooldown_until:
+                    cooldown_until = max(cooldown_until, now + 1.5)
                 target_total = lv * 100 - 1
-                if total_exp < target_total:
+                if now >= cooldown_until and total_exp < target_total:
                     self.mem.write_u32(unit + OFF_UNIT_EXP, target_total)
+                    total_exp = target_total
                     exp = 99
+                self.exp_lock_state[key] = (lv, cooldown_until, total_exp)
 
             if kind == FORCE_ENEMY:
                 if ohk and hp > 1:
@@ -3229,18 +3701,21 @@ class FEFWTrainerApp:
             if any_inf and ((1 << kind) & 0xF1) and kind < 8:
                 self._refill_inventory(unit, i, hp, rows, row_count)
 
-            if kind in (FORCE_PLAYER, FORCE_RESERVE, FORCE_ENEMY, FORCE_ALLY) and len(preview_rows) < 40:
+            if kind in (FORCE_PLAYER, FORCE_RESERVE, FORCE_ENEMY, FORCE_ALLY, FORCE_OTHER):
                 label = {
                     FORCE_PLAYER: self._t("force.player"),
                     FORCE_RESERVE: self._t("force.reserve"),
                     FORCE_ENEMY: self._t("force.enemy"),
                     FORCE_ALLY: self._t("force.ally"),
+                    FORCE_OTHER: self._t("force.other"),
                 }[kind]
-                peak_str = str(self.peak_hp.get(key, "-")) if kind in (FORCE_PLAYER, FORCE_ALLY) else "-"
-                preview_rows.append((label, self._get_person_name(person), lv, exp, hp, peak_str))
-                new_visible_units.append((unit, self._get_person_name(person), kind))
+                person_name = self._get_person_name(person)
+                raw_pid = self._get_person_raw_pid(person) if mon_q else ""
+                if not mon_q or mon_q in f"{label} {person_name} {raw_pid}".lower():
+                    peak_str = str(self.peak_hp.get(key, "-")) if kind in (FORCE_PLAYER, FORCE_ALLY) else "-"
+                    preview_rows.append((label, person_name, lv, exp, hp, peak_str))
+                    new_visible_units.append((unit, person_name, kind))
 
-        now = time.monotonic()
         if now - self.last_ui_refresh >= 0.4:
             self.last_ui_refresh = now
             self.lbl_counts.config(
@@ -3252,15 +3727,29 @@ class FEFWTrainerApp:
                     a=counts[FORCE_ALLY],
                 )
             )
-            sel = self.tree.selection()
-            sel_id = sel[0] if sel else None
-            self.visible_units = new_visible_units
-            self.tree.delete(*self.tree.get_children())
-            for idx, row in enumerate(preview_rows):
-                self.tree.insert("", "end", iid=str(idx), values=row)
-            if sel_id is not None and sel_id.isdigit() and int(sel_id) < len(preview_rows):
-                self.tree.selection_set(sel_id)
-                self._on_select_unit()
+            prev_unit = self._selected_unit_addr()
+            if self.visible_units == new_visible_units and len(self.last_preview_rows) == len(preview_rows):
+                for idx, row in enumerate(preview_rows):
+                    if self.last_preview_rows[idx] != row:
+                        self.tree.item(str(idx), values=row)
+                self.last_preview_rows = list(preview_rows)
+                if prev_unit:
+                    self._on_select_unit()
+            else:
+                y0 = self.tree.yview()[0]
+                self.visible_units = new_visible_units
+                self.last_preview_rows = list(preview_rows)
+                self.tree.delete(*self.tree.get_children())
+                new_sel_id = None
+                for idx, row in enumerate(preview_rows):
+                    iid = str(idx)
+                    self.tree.insert("", "end", iid=iid, values=row)
+                    if prev_unit and new_visible_units[idx][0] == prev_unit:
+                        new_sel_id = iid
+                if new_sel_id is not None:
+                    self.tree.selection_set(new_sel_id)
+                    self._on_select_unit()
+                self.tree.yview_moveto(y0)
 
     def _on_close(self):
         self.mem.close()
