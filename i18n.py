@@ -256,6 +256,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "gold.max": {"zh": "最大 (9999999)", "ja": "最大 (9999999)", "en": "Max (9999999)"},
     "gold.lock": {"zh": "锁定金钱为 9999999", "ja": "所持金を 9999999 に固定", "en": "Lock Gold at 9999999"},
 
+    # Honor editor
+    "honor.frame": {
+        "zh": "名声编辑（名声值）",
+        "ja": "名声編集（名声値）",
+        "en": "Honor / Renown Editor",
+    },
+    "honor.cur_empty": {"zh": "当前名声: -", "ja": "現在名声値: -", "en": "Current Honor: -"},
+    "honor.cur_val": {"zh": "当前名声: {val:,}", "ja": "現在名声値: {val:,}", "en": "Current Honor: {val:,}"},
+    "honor.read": {"zh": "读取", "ja": "読込", "en": "Read"},
+    "honor.set": {"zh": "设置", "ja": "設定", "en": "Set"},
+    "honor.max": {"zh": "最大 (999999)", "ja": "最大 (999999)", "en": "Max (999999)"},
+    "honor.lock": {"zh": "锁定名声为 999999", "ja": "名声値を 999999 に固定", "en": "Lock Honor at 999999"},
+
     # Unit monitor
     "mon.frame": {
         "zh": "单位监控（选中任意单位可查看/强化属性）",
@@ -489,6 +502,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Not attached to save data or failed to read gold.",
     },
     "msg.invalid_gold": {"zh": "无效的金钱数值: {raw}", "ja": "無効な所持金です: {raw}", "en": "Invalid gold value: {raw}"},
+    "msg.write_honor_fail": {"zh": "写入名声值失败。", "ja": "名声値の書き込みに失敗しました。", "en": "Failed to write honor."},
+    "msg.read_honor_fail": {
+        "zh": "当前未连接到存档或读取名声值失败。",
+        "ja": "セーブデータ未接続、または名声値の読込に失敗しました。",
+        "en": "Not attached to save data or failed to read honor.",
+    },
+    "msg.invalid_honor": {"zh": "无效的名声数值: {raw}", "ja": "無効な名声値です: {raw}", "en": "Invalid honor value: {raw}"},
     "msg.refreshed_actions": {
         "zh": "已刷新 {n} 名我方出战角色的行动状态。",
         "ja": "自軍出撃ユニット {n} 人の行動状態を回復しました。",

@@ -92,6 +92,8 @@ OFF_DIVINE_SAND_VAL = 0x68    # uint32_t
 DIVINE_SAND_LOCK_VAL = 100
 OFF_GOLD_VAL = 0x48           # uint32_t in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 GOLD_MAX = 9999999
+OFF_HONOR_VAL = 0x4C          # uint32_t HonorExp in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+HONOR_MAX = 999999
 
 OFF_RELIANCE_IMPL_PTR = 0x80      # GameReliance::Impl* in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 OFF_RELIANCE_DATA_BEGIN = 0x08    # GameReliance::Impl::Data*
@@ -822,6 +824,8 @@ class FEFWTrainerApp:
         self.var_lock_divine_sand = tk.BooleanVar(value=False)
         self.var_gold_input = tk.StringVar(value=str(GOLD_MAX))
         self.var_lock_gold = tk.BooleanVar(value=False)
+        self.var_honor_input = tk.StringVar(value=str(HONOR_MAX))
+        self.var_lock_honor = tk.BooleanVar(value=False)
         self.var_recall_gender = tk.IntVar(value=0)
         self.var_exp_mult = tk.StringVar(value="1")
         self.var_class_mult = tk.StringVar(value="1")
@@ -1062,6 +1066,23 @@ class FEFWTrainerApp:
         ttk.Button(gframe, text="+100000", command=lambda: self._add_gold(100000)).pack(side="left", padx=(0, 6))
         self._bind_text(ttk.Button(gframe, command=lambda: self._set_gold(GOLD_MAX)), "gold.max").pack(side="left", padx=(0, 10))
         self._bind_text(ttk.Checkbutton(gframe, variable=self.var_lock_gold), "gold.lock").pack(side="left")
+
+        honor_frame = self._bind_text(ttk.LabelFrame(tab_main), "honor.frame")
+        honor_frame.pack(fill="x", **pad)
+
+        hframe = ttk.Frame(honor_frame)
+        hframe.pack(fill="x", padx=10, pady=6)
+        self.lbl_honor_cur = ttk.Label(hframe, text=self._t("honor.cur_empty"), width=22)
+        self.lbl_honor_cur.pack(side="left", padx=(0, 8))
+        ent_honor = ttk.Entry(hframe, textvariable=self.var_honor_input, width=11, justify="right")
+        ent_honor.pack(side="left")
+        ent_honor.bind("<Return>", lambda _e: self._apply_custom_honor())
+        ttk.Label(hframe, text=" ").pack(side="left", padx=(2, 8))
+        self._bind_text(ttk.Button(hframe, command=self._fill_honor_from_current), "honor.read").pack(side="left", padx=(0, 4))
+        self._bind_text(ttk.Button(hframe, command=self._apply_custom_honor), "honor.set").pack(side="left", padx=(0, 6))
+        ttk.Button(hframe, text="+1000", command=lambda: self._add_honor(1000)).pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(hframe, command=lambda: self._set_honor(HONOR_MAX)), "honor.max").pack(side="left", padx=(0, 10))
+        self._bind_text(ttk.Checkbutton(hframe, variable=self.var_lock_honor), "honor.lock").pack(side="left")
 
         date_frame = self._bind_text(ttk.LabelFrame(tab_gmap), "date.frame")
         date_frame.pack(fill="x", **pad)
@@ -1991,34 +2012,43 @@ class FEFWTrainerApp:
         if cur is not None and cur <= 10000 and cur != DIVINE_SAND_LOCK_VAL:
             self.mem.write_u32(sub + OFF_DIVINE_SAND_VAL, DIVINE_SAND_LOCK_VAL)
 
-    def _get_gold(self):
+    def _read_gmap_param_u32(self, offset: int, max_val: int):
         mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
         if not mgr:
             return None
-        val = self.mem.read_u32(mgr + OFF_GOLD_VAL)
-        if val is None or val > GOLD_MAX:
+        val = self.mem.read_u32(mgr + offset)
+        if val is None or val > max_val:
             return None
         return val
 
-    def _set_gold(self, value: int, silent: bool = False) -> bool:
+    def _write_gmap_param_u32(self, offset: int, value: int, max_val: int, fail_msg_key: str, silent: bool = False):
         if not self.mem.pid:
             if not silent:
                 messagebox.showwarning(self._t("dlg.notice"), self._t("msg.proc_disconnected"))
-            return False
+            return None
         mgr = self.mem.read_u64(MAIN_BASE + OFF_GMAP_PARAM_MGR)
         if not mgr:
             if not silent:
                 messagebox.showwarning(self._t("dlg.notice"), self._t("msg.global_not_loaded"))
-            return False
-        clamped = max(0, min(GOLD_MAX, int(value)))
-        ok = self.mem.write_u32(mgr + OFF_GOLD_VAL, clamped)
-        if ok:
-            self._refresh_gold_label()
+            return None
+        clamped = max(0, min(max_val, int(value)))
+        if not self.mem.write_u32(mgr + offset, clamped):
             if not silent:
-                self.var_gold_input.set(str(clamped))
-        elif not silent:
-            messagebox.showerror(self._t("dlg.error"), self._t("msg.write_gold_fail"))
-        return ok
+                messagebox.showerror(self._t("dlg.error"), self._t(fail_msg_key))
+            return None
+        return clamped
+
+    def _get_gold(self):
+        return self._read_gmap_param_u32(OFF_GOLD_VAL, GOLD_MAX)
+
+    def _set_gold(self, value: int, silent: bool = False) -> bool:
+        clamped = self._write_gmap_param_u32(OFF_GOLD_VAL, value, GOLD_MAX, "msg.write_gold_fail", silent=silent)
+        if clamped is None:
+            return False
+        self._refresh_gold_label()
+        if not silent:
+            self.var_gold_input.set(str(clamped))
+        return True
 
     def _refresh_gold_label(self):
         val = self._get_gold()
@@ -2056,6 +2086,55 @@ class FEFWTrainerApp:
         cur = self._get_gold()
         if cur is not None and cur != GOLD_MAX:
             self._set_gold(GOLD_MAX, silent=True)
+
+    def _get_honor(self):
+        return self._read_gmap_param_u32(OFF_HONOR_VAL, HONOR_MAX)
+
+    def _set_honor(self, value: int, silent: bool = False) -> bool:
+        clamped = self._write_gmap_param_u32(OFF_HONOR_VAL, value, HONOR_MAX, "msg.write_honor_fail", silent=silent)
+        if clamped is None:
+            return False
+        self._refresh_honor_label()
+        if not silent:
+            self.var_honor_input.set(str(clamped))
+        return True
+
+    def _refresh_honor_label(self):
+        val = self._get_honor()
+        if val is None:
+            self.lbl_honor_cur.config(text=self._t("honor.cur_empty"))
+        else:
+            self.lbl_honor_cur.config(text=self._t("honor.cur_val", val=val))
+
+    def _fill_honor_from_current(self):
+        val = self._get_honor()
+        if val is None:
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_honor_fail"))
+            return
+        self.var_honor_input.set(str(val))
+
+    def _apply_custom_honor(self):
+        raw = self.var_honor_input.get().strip().replace(",", "")
+        try:
+            val = int(raw)
+        except ValueError:
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.invalid_honor", raw=raw))
+            return
+        self._set_honor(val)
+
+    def _add_honor(self, delta: int):
+        cur = self._get_honor()
+        if cur is None:
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_honor_fail"))
+            return
+        self._set_honor(cur + delta)
+
+    def _lock_honor(self):
+        if not self.var_lock_honor.get():
+            return
+        cur = self._get_honor()
+        if cur is not None and cur != HONOR_MAX:
+            self._set_honor(HONOR_MAX, silent=True)
 
     def _resolve_gmap_no_encount_ctrl(self):
         if not self.mem.pid:
@@ -3584,6 +3663,7 @@ class FEFWTrainerApp:
             self.lbl_status.config(text=self._t("status.not_found"), foreground="#b00020")
             self.lbl_counts.config(text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
             self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
+            self.lbl_honor_cur.config(text=self._t("honor.cur_empty"))
             self.lbl_gmap_date.config(text=self._t("date.cur_empty"))
             self.lbl_recall_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
             self.lbl_mult_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
@@ -3621,6 +3701,8 @@ class FEFWTrainerApp:
         self._lock_divine_sand()
         self._lock_gold()
         self._refresh_gold_label()
+        self._lock_honor()
+        self._refresh_honor_label()
         self._refresh_gmap_date_label()
 
         self.lbl_status.config(text=self._t("status.monitoring", pid=self.mem.pid), foreground="#137333")
