@@ -57,6 +57,8 @@ CUSTOM_ENCOUNT_DLL = "fefw_trainer_mods.dll"
 CUSTOM_ENCOUNT_EXPORT = "g_custom_encount_ctrl"
 UNIT_RECRUIT_DLL = "fefw_trainer_mods.dll"
 UNIT_RECRUIT_MAGIC = 0x54435255  # 'URCT'
+CLASS_EXAM_PASS_DLL = "fefw_trainer_mods.dll"
+CLASS_EXAM_PASS_MAGIC = 0x53504543  # 'CEPS'
 
 # Guest memory offsets (from fefw-recomp / CoreMods)
 MAIN_BASE = 0x7100000000
@@ -789,6 +791,8 @@ class FEFWTrainerApp:
         self.level_up_ctrl_pid = None
         self.unit_recruit_ctrl_addr = None
         self.unit_recruit_ctrl_pid = None
+        self.class_exam_pass_ctrl_addr = None
+        self.class_exam_pass_ctrl_pid = None
         self.custom_shops = {}  # shop_name -> {pid, vec_addr, orig_vec, alloc}
         self.recall_flag_overrides = {}  # flag_name -> 0 or 1
         self.part3_events_cache = None
@@ -814,6 +818,7 @@ class FEFWTrainerApp:
         self.var_gmap_no_encount = tk.BooleanVar(value=False)
         self.var_gmap_free_resonance = tk.BooleanVar(value=False)
         self.var_anna_shop_all = tk.BooleanVar(value=False)
+        self.var_class_exam_pass = tk.BooleanVar(value=False)
         self.var_gmap_spawn_mode = tk.StringVar(value=self._t("spawn.mode_near"))
         self.var_gmap_spawn_btype = tk.StringVar(value=self._t("spawn.btype_map"))
         self.var_gmap_spawn_count = tk.StringVar(value="3")
@@ -968,6 +973,11 @@ class FEFWTrainerApp:
             variable=self.var_anna_shop_all,
             command=self._on_toggle_anna_shop_all,
         ), "lock.anna_shop_all").grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
+        self._bind_text(ttk.Checkbutton(
+            grid,
+            variable=self.var_class_exam_pass,
+            command=self._on_toggle_class_exam_pass,
+        ), "lock.class_exam_pass").grid(row=8, column=0, columnspan=2, sticky="w", pady=2)
 
         mult_frame = self._bind_text(ttk.LabelFrame(tab_main), "mult.frame")
         mult_frame.pack(fill="x", **pad)
@@ -2184,6 +2194,54 @@ class FEFWTrainerApp:
         if cur != want:
             self.mem.write_u32(addr + 0x0C, want)
 
+    def _resolve_class_exam_pass_ctrl(self):
+        if not self.mem.pid:
+            self.class_exam_pass_ctrl_addr = None
+            self.class_exam_pass_ctrl_pid = None
+            return None
+        if self.class_exam_pass_ctrl_pid == self.mem.pid and self.class_exam_pass_ctrl_addr:
+            magic = self.mem.read_u32(self.class_exam_pass_ctrl_addr)
+            if magic == CLASS_EXAM_PASS_MAGIC:
+                return self.class_exam_pass_ctrl_addr
+        info = find_module_info(self.mem.pid, CLASS_EXAM_PASS_DLL)
+        if not info:
+            self.class_exam_pass_ctrl_addr = None
+            self.class_exam_pass_ctrl_pid = self.mem.pid
+            return None
+        base, dll_path = info
+        rva = read_pe_export_rva(dll_path, "g_class_exam_pass_ctrl")
+        if rva is None:
+            self.class_exam_pass_ctrl_addr = None
+            self.class_exam_pass_ctrl_pid = self.mem.pid
+            return None
+        addr = base + rva
+        if self.mem.read_u32(addr) == CLASS_EXAM_PASS_MAGIC:
+            self.class_exam_pass_ctrl_addr = addr
+            self.class_exam_pass_ctrl_pid = self.mem.pid
+            return addr
+        return None
+
+    def _on_toggle_class_exam_pass(self):
+        if not self.mem.attach("fefw.exe"):
+            return
+        addr = self._resolve_class_exam_pass_ctrl()
+        if not addr and self.var_class_exam_pass.get():
+            messagebox.showwarning(
+                self._t("dlg.no_hook_dll"),
+                self._t("msg.missing_hook_dll"),
+            )
+            return
+        self._apply_class_exam_pass()
+
+    def _apply_class_exam_pass(self):
+        addr = self._resolve_class_exam_pass_ctrl()
+        if not addr:
+            return
+        want = 1 if self.var_class_exam_pass.get() else 0
+        cur = self.mem.read_u32(addr + 0x0C)
+        if cur != want:
+            self.mem.write_u32(addr + 0x0C, want)
+
     @staticmethod
     def _parse_mult(var: tk.StringVar) -> int:
         try:
@@ -2847,6 +2905,7 @@ class FEFWTrainerApp:
                     self.recall_flag_overrides[fname] = val
             self._sync_recall_ctrl()
         self._apply_gmap_no_encount()
+        self._apply_class_exam_pass()
 
         def render_event(_=None):
             sel = lb.curselection()
@@ -2883,6 +2942,7 @@ class FEFWTrainerApp:
                 v.set(-1)
             self._sync_recall_ctrl()
         self._apply_gmap_no_encount()
+        self._apply_class_exam_pass()
 
         ttk.Button(btn_bar, text=self._t("p3.all_on"), command=lambda: set_current_all(1)).pack(side="left", padx=(0, 6))
         ttk.Button(btn_bar, text=self._t("p3.all_default"), command=lambda: set_current_all(-1)).pack(side="left", padx=(0, 6))
@@ -3375,6 +3435,8 @@ class FEFWTrainerApp:
         if not self.mem.pid:
             self.unit_recruit_ctrl_addr = None
             self.unit_recruit_ctrl_pid = None
+            self.class_exam_pass_ctrl_addr = None
+            self.class_exam_pass_ctrl_pid = None
             return None
         if self.unit_recruit_ctrl_pid == self.mem.pid and self.unit_recruit_ctrl_addr:
             if self.mem.read_u32(self.unit_recruit_ctrl_addr) == UNIT_RECRUIT_MAGIC:
@@ -3660,6 +3722,8 @@ class FEFWTrainerApp:
             self.level_up_ctrl_pid = None
             self.unit_recruit_ctrl_addr = None
             self.unit_recruit_ctrl_pid = None
+            self.class_exam_pass_ctrl_addr = None
+            self.class_exam_pass_ctrl_pid = None
             self.lbl_status.config(text=self._t("status.not_found"), foreground="#b00020")
             self.lbl_counts.config(text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
             self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
@@ -3675,6 +3739,7 @@ class FEFWTrainerApp:
 
         self._sync_recall_ctrl()
         self._apply_gmap_no_encount()
+        self._apply_class_exam_pass()
         self._sync_gmap_enemy_spawn_status()
         self._sync_exp_mastery_ctrl()
         self._sync_level_up_ctrl()

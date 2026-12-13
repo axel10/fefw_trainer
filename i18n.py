@@ -194,6 +194,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ja": "全品揃えショップ（ダグザ道具屋・武器屋で全アイテム販売＆在庫無限）",
         "en": "All-Item Shop (Dagzion Item & Weapon Shops, Unlimited Stock)",
     },
+    "lock.class_exam_pass": {
+        "zh": "兵种考试 100% 合格 [需要Mod: FefwTrainerMods]",
+        "ja": "兵種試験 100% 合格 [Mod: FefwTrainerMods]",
+        "en": "100% Class Exam Pass Rate [Mod: FefwTrainerMods]",
+    },
 
     # Multipliers
     "mult.frame": {
