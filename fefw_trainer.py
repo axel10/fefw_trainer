@@ -111,6 +111,20 @@ OFF_RELIANCE_PERSON_A = 0x18      # PersonData*
 OFF_RELIANCE_PERSON_B = 0x20      # PersonData*
 OFF_PERSON_RELIANCE_ALIAS = 0x110 # PersonData* canonical reliance person
 
+OFF_RIDE_TABLE = 0x22099E8        # RideTable* (+0x40 -> RideData*[])
+OFF_RIDE_POOL_PTR = 0x22343F8     # -> +0x08 -> +0x78 -> UnitRide[200]
+RIDE_POOL_COUNT = 200
+UNIT_RIDE_STRIDE = 0x40
+OFF_UNIT_RIDE = 0x758             # Embedded UnitRide on Unit
+OFF_RIDE_ID = 0x00                # uint8_t (0 = empty)
+OFF_RIDE_BOND_TREE = 0x10         # std::map<uint8_t person_id, int32_t exp>
+OFF_RIDE_NODE_LEFT = 0x00         # uint64_t
+OFF_RIDE_NODE_RIGHT = 0x08        # uint64_t
+OFF_RIDE_NODE_PERSON_ID = 0x1A    # uint8_t (PersonData + 0x30)
+OFF_RIDE_NODE_EXP = 0x1C          # int32_t
+OFF_PERSON_ID_BYTE = 0x30         # uint8_t
+RIDE_BOND_THRESHOLDS = (0, 20, 50, 90, 140)
+
 RELIANCE_AFFINITY_NAMES = {
     0: "-",
     1: "普通",
@@ -534,6 +548,24 @@ def _load_person_name_tables() -> dict[str, dict[str, str]]:
     return tables
 
 
+def _load_ride_name_tables():
+    """Load MRID -> {'zh': ..., 'en': ..., 'ja': ...} from Ride.msbt.zst."""
+    cn_msbt = _load_msbt_zst(_find_romfs_file("Msg", "CNzh", "Ride.msbt.zst"))
+    en_msbt = _load_msbt_zst(
+        _find_romfs_file("Msg", "USen", "Ride.msbt.zst")
+        or _find_romfs_file("Msg", "EUen", "Ride.msbt.zst")
+    )
+    ja_msbt = _load_msbt_zst(_find_romfs_file("Msg", "JPja", "Ride.msbt.zst"))
+    tables = {}
+    for key in set(cn_msbt) | set(en_msbt) | set(ja_msbt):
+        tables[key] = {
+            "zh": cn_msbt.get(key, ""),
+            "en": en_msbt.get(key, ""),
+            "ja": ja_msbt.get(key, ""),
+        }
+    return tables
+
+
 def _detect_ui_language() -> str:
     """Detect preferred UI language ('zh', 'ja', or 'en') purely from Windows UI locale."""
     return detect_windows_ui_language()
@@ -778,6 +810,8 @@ class FEFWTrainerApp:
         self.item_kind_cache = {}
         self.name_cache = {}
         self.person_name_tables = _load_person_name_tables()
+        self.ride_name_tables = _load_ride_name_tables()
+        self.ride_data_cache = {}
         self.last_ui_refresh = 0.0
         self.visible_units = []  # [(unit_addr, name, kind)]
         self.last_preview_rows = []
@@ -800,12 +834,14 @@ class FEFWTrainerApp:
         self.part3_events_cache = None
         self.part3_win = None
         self.support_win = None
+        self.mount_bond_win = None
         self.stat_win = None
         self.recruit_win = None
         self.recruit_persons_cache = None
         self.recruit_jobs_cache = None
         self.recruit_backups = self._load_recruit_backups()
         self._support_on_unit_change = None
+        self._mount_bond_on_unit_change = None
         self._stat_on_unit_change = None
 
         self.var_god_player = tk.BooleanVar(value=True)
@@ -1297,6 +1333,7 @@ class FEFWTrainerApp:
         self._bind_text(ttk.Button(detail_btns, command=self._restore_selected_normal_stats), "mon.restore_sel").pack(side="right", padx=(6, 0))
         self._bind_text(ttk.Button(detail_btns, command=self._max_selected_mastery), "mon.mastery_sel").pack(side="right", padx=(6, 0))
         self._bind_text(ttk.Button(detail_btns, command=self._open_support_editor_window), "mon.support_edit").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail_btns, command=self._open_mount_bond_editor_window), "mon.mount_bond_edit").pack(side="right", padx=(6, 0))
         self._bind_text(ttk.Button(detail_btns, command=self._open_recruit_ally_window), "mon.recruit_ally").pack(side="right")
 
         self.custom_encounter_panel = CustomEncounterPanel(
@@ -2751,6 +2788,8 @@ class FEFWTrainerApp:
         self.lbl_detail.config(text=text)
         if self._support_on_unit_change is not None:
             self._support_on_unit_change(unit)
+        if self._mount_bond_on_unit_change is not None:
+            self._mount_bond_on_unit_change(unit)
         if self._stat_on_unit_change is not None:
             self._stat_on_unit_change(unit)
 
@@ -2792,6 +2831,8 @@ class FEFWTrainerApp:
             unit = self._selected_unit_addr()
             if unit:
                 self._support_on_unit_change(unit, force=True)
+        if self._mount_bond_on_unit_change is not None and self.mount_bond_win and self.mount_bond_win.winfo_exists():
+            self._mount_bond_on_unit_change(self._selected_unit_addr(), force=True)
         if self._stat_on_unit_change is not None and self.stat_win and self.stat_win.winfo_exists():
             unit = self._selected_unit_addr()
             if unit:
@@ -3431,6 +3472,407 @@ class FEFWTrainerApp:
         ent_score.bind("<Return>", lambda _e: apply_to_selected())
         var_search.trace_add("write", lambda *_: refresh_table())
         var_only_party.trace_add("write", lambda *_: refresh_table())
+        reload_entries()
+
+    @staticmethod
+    def _calc_ride_bond_lv(exp: int) -> int:
+        lv = 1
+        for thr in RIDE_BOND_THRESHOLDS[1:]:
+            if exp >= thr:
+                lv += 1
+        return lv
+
+    def _get_ride_display_name(self, ride_id: int) -> str:
+        cached = self.ride_data_cache.get(ride_id)
+        if cached is None:
+            rid = f"Ride#{ride_id}"
+            mrid = ""
+            rt = self.mem.read_u64(MAIN_BASE + OFF_RIDE_TABLE)
+            arr = self.mem.read_u64(rt + 0x40) if rt else 0
+            entry = self.mem.read_u64(arr + ride_id * 8) if arr else 0
+            if entry:
+                rid_ptr = self.mem.read_u64(entry + 0x08)
+                mrid_ptr = self.mem.read_u64(entry + 0x28)
+                if rid_ptr:
+                    raw = self.mem.read_bytes(rid_ptr, 64)
+                    if raw:
+                        rid = raw.split(b"\x00", 1)[0].decode("utf-8", "replace") or rid
+                if mrid_ptr:
+                    raw = self.mem.read_bytes(mrid_ptr, 64)
+                    if raw:
+                        mrid = raw.split(b"\x00", 1)[0].decode("utf-8", "replace")
+            cached = (rid, mrid)
+            self.ride_data_cache[ride_id] = cached
+        rid, mrid = cached
+        lang = self._current_name_lang()
+        if mrid and mrid in self.ride_name_tables:
+            entry = self.ride_name_tables[mrid]
+            localized = entry.get(lang) or entry.get("ja") or entry.get("en") or entry.get("zh")
+            if localized:
+                return localized
+        return rid[4:] if rid.startswith("RID_") else rid
+
+    def _read_ride_tree_nodes(self, tree_addr: int):
+        """Traverse std::map<uint8_t person_id, int32_t exp> at tree_addr."""
+        hdr = self.mem.read_bytes(tree_addr, 24)
+        if not hdr:
+            return []
+        _begin, root, size = struct.unpack("<QQQ", hdr)
+        if not root or size == 0 or size > 256:
+            return []
+        nodes = []
+        stack = [root]
+        visited = set()
+        while stack and len(visited) < 256:
+            node = stack.pop()
+            if not node or node in visited or node < 0x10000:
+                continue
+            visited.add(node)
+            nraw = self.mem.read_bytes(node, 0x20)
+            if not nraw:
+                continue
+            left, right = struct.unpack_from("<QQ", nraw, OFF_RIDE_NODE_LEFT)
+            pid_byte = nraw[OFF_RIDE_NODE_PERSON_ID]
+            exp = struct.unpack_from("<i", nraw, OFF_RIDE_NODE_EXP)[0]
+            if right:
+                stack.append(right)
+            nodes.append((node, pid_byte, exp))
+            if left:
+                stack.append(left)
+        nodes.sort(key=lambda x: x[1])
+        return nodes
+
+    def _get_ride_pool_base(self):
+        p2 = self.mem.read_u64(MAIN_BASE + OFF_RIDE_POOL_PTR)
+        if not p2:
+            return None
+        p3 = self.mem.read_u64(p2 + 0x08)
+        if not p3:
+            return None
+        pool = self.mem.read_u64(p3 + 0x78)
+        return pool or None
+
+    def _read_mount_bond_entries(self):
+        pool = self._get_ride_pool_base()
+        if not pool:
+            return [], self._t("mb.err_no_pool")
+        pool_raw = self.mem.read_bytes(pool, RIDE_POOL_COUNT * UNIT_RIDE_STRIDE)
+        if not pool_raw:
+            return [], self._t("mb.err_no_pool")
+
+        pid_byte_to_info = {}
+        equipped_by_key = {}
+        units = self._get_units_base()
+        if units:
+            for _i, u_addr, person, _kind, _block in self._iter_valid_units(units):
+                pid_byte = self.mem.read_u8(person + OFF_PERSON_ID_BYTE)
+                uname = self._get_person_name(person)
+                raw_pid = self._get_person_raw_pid(person) or ""
+                if pid_byte is not None:
+                    pid_byte_to_info.setdefault(pid_byte, (u_addr, uname, raw_pid))
+                uride_raw = self.mem.read_bytes(u_addr + OFF_UNIT_RIDE, 16)
+                if uride_raw and uride_raw[0] != 0:
+                    uq0, uq8 = struct.unpack("<QQ", uride_raw)
+                    unit_nodes = {
+                        p_id: n_addr
+                        for n_addr, p_id, _exp in self._read_ride_tree_nodes(u_addr + OFF_UNIT_RIDE + OFF_RIDE_BOND_TREE)
+                    }
+                    equipped_by_key[(uq0, uq8)] = (u_addr, uname, pid_byte, unit_nodes)
+
+        entries = []
+        for slot in range(RIDE_POOL_COUNT):
+            off = slot * UNIT_RIDE_STRIDE
+            ride_id = pool_raw[off + OFF_RIDE_ID]
+            if ride_id == 0:
+                continue
+            q0, q8 = struct.unpack_from("<QQ", pool_raw, off)
+            mount_name = self._get_ride_display_name(ride_id)
+            eq_info = equipped_by_key.get((q0, q8))
+            eq_unit_addr = eq_info[0] if eq_info else 0
+            eq_unit_name = eq_info[1] if eq_info else self._t("mb.unequipped")
+            eq_unit_nodes = eq_info[3] if eq_info else {}
+
+            nodes = self._read_ride_tree_nodes(pool + off + OFF_RIDE_BOND_TREE)
+            if not nodes:
+                entries.append(
+                    {
+                        "slot": slot,
+                        "ride_id": ride_id,
+                        "mount_name": mount_name,
+                        "equipped_addr": eq_unit_addr,
+                        "equipped_name": eq_unit_name,
+                        "person_id": None,
+                        "unit_addr": eq_unit_addr,
+                        "unit_name": self._t("mb.no_record"),
+                        "raw_pid": "",
+                        "node_addr": None,
+                        "unit_node_addr": None,
+                        "exp": None,
+                        "lv": None,
+                    }
+                )
+            else:
+                for node_addr, pid_byte, exp in nodes:
+                    uinfo = pid_byte_to_info.get(pid_byte)
+                    u_addr = uinfo[0] if uinfo else 0
+                    u_name = uinfo[1] if uinfo else f"ID {pid_byte}"
+                    raw_pid = uinfo[2] if uinfo else ""
+                    entries.append(
+                        {
+                            "slot": slot,
+                            "ride_id": ride_id,
+                            "mount_name": mount_name,
+                            "equipped_addr": eq_unit_addr,
+                            "equipped_name": eq_unit_name,
+                            "person_id": pid_byte,
+                            "unit_addr": u_addr,
+                            "unit_name": u_name,
+                            "raw_pid": raw_pid,
+                            "node_addr": node_addr,
+                            "unit_node_addr": eq_unit_nodes.get(pid_byte),
+                            "exp": exp,
+                            "lv": self._calc_ride_bond_lv(exp),
+                        }
+                    )
+        return entries, None
+
+    def _write_mount_bond_exp(self, entry: dict, new_exp: int) -> bool:
+        node_addr = entry.get("node_addr")
+        if not node_addr:
+            return False
+        data = struct.pack("<i", new_exp)
+        ok = self.mem.write_bytes(node_addr + OFF_RIDE_NODE_EXP, data)
+        unit_node = entry.get("unit_node_addr")
+        if ok and unit_node:
+            self.mem.write_bytes(unit_node + OFF_RIDE_NODE_EXP, data)
+        if ok:
+            entry["exp"] = new_exp
+            entry["lv"] = self._calc_ride_bond_lv(new_exp)
+        return ok
+
+    def _open_mount_bond_editor_window(self):
+        if self.mount_bond_win and self.mount_bond_win.winfo_exists():
+            self.mount_bond_win.lift()
+            if self._mount_bond_on_unit_change is not None:
+                self._mount_bond_on_unit_change(self._selected_unit_addr(), force=True)
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(self._t("mb.title"))
+        win.geometry("820x560")
+        win.minsize(700, 460)
+        win.resizable(True, True)
+        self.mount_bond_win = win
+
+        state = {
+            "unit_addr": self._selected_unit_addr(),
+            "all_entries": [],
+            "visible_entries": [],
+        }
+
+        var_only_records = tk.BooleanVar(value=False)
+        var_follow_unit = tk.BooleanVar(value=False)
+        var_search = tk.StringVar()
+        var_exp = tk.StringVar(value="140")
+
+        filter_bar = ttk.Frame(win)
+        filter_bar.pack(fill="x", padx=10, pady=(10, 6))
+        ttk.Label(filter_bar, text=self._t("mb.search")).pack(side="left")
+        ttk.Entry(filter_bar, textvariable=var_search, width=20).pack(side="left", padx=(4, 12))
+        ttk.Checkbutton(filter_bar, text=self._t("mb.only_with_records"), variable=var_only_records).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(filter_bar, text=self._t("mb.follow_unit"), variable=var_follow_unit).pack(side="left")
+        ttk.Button(filter_bar, text=self._t("mb.refresh"), command=lambda: reload_entries()).pack(side="right")
+
+        ttk.Label(win, text=self._t("mb.tip_default"), foreground="#0b5394", wraplength=790, justify="left").pack(
+            anchor="w", padx=10, pady=(0, 6)
+        )
+
+        cols = ("slot", "mount", "equipped", "unit", "lv", "exp")
+        tree_frame = ttk.Frame(win)
+        tree_frame.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        mtree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="extended")
+        mtree.heading("slot", text=self._t("mb.col_slot"))
+        mtree.heading("mount", text=self._t("mb.col_mount"))
+        mtree.heading("equipped", text=self._t("mb.col_equipped"))
+        mtree.heading("unit", text=self._t("mb.col_unit"))
+        mtree.heading("lv", text=self._t("mb.col_lv"))
+        mtree.heading("exp", text=self._t("mb.col_exp"))
+        mtree.column("slot", width=55, anchor="center")
+        mtree.column("mount", width=180, anchor="w")
+        mtree.column("equipped", width=130, anchor="center")
+        mtree.column("unit", width=150, anchor="center")
+        mtree.column("lv", width=80, anchor="center")
+        mtree.column("exp", width=95, anchor="center")
+        ysb = ttk.Scrollbar(tree_frame, orient="vertical", command=mtree.yview)
+        mtree.configure(yscrollcommand=ysb.set)
+        mtree.pack(side="left", fill="both", expand=True)
+        ysb.pack(side="right", fill="y")
+
+        edit_box = ttk.LabelFrame(win, text=self._t("mb.edit_box"))
+        edit_box.pack(fill="x", padx=10, pady=(0, 6))
+
+        row1 = ttk.Frame(edit_box)
+        row1.pack(fill="x", padx=8, pady=(6, 4))
+        ttk.Label(row1, text=self._t("mb.exp_lbl")).pack(side="left")
+        ent_exp = ttk.Entry(row1, textvariable=var_exp, width=10, justify="right")
+        ent_exp.pack(side="left", padx=(4, 12))
+        ttk.Button(row1, text=self._t("mb.apply_sel"), command=lambda: apply_to_selected()).pack(side="left", padx=(0, 6))
+        ttk.Button(row1, text=self._t("mb.apply_all"), command=lambda: apply_to_all()).pack(side="left")
+
+        row2 = ttk.Frame(edit_box)
+        row2.pack(fill="x", padx=8, pady=(0, 6))
+        ttk.Label(row2, text=self._t("mb.quick_lbl")).pack(side="left", padx=(0, 6))
+        for lv_idx, thr in enumerate(RIDE_BOND_THRESHOLDS, start=1):
+            ttk.Button(
+                row2,
+                text=f"Lv.{lv_idx} ({thr})",
+                command=lambda v=thr: apply_preset(v),
+            ).pack(side="left", padx=(0, 4))
+        ttk.Button(row2, text=self._t("mb.sel_all"), command=lambda: mtree.selection_set(mtree.get_children())).pack(side="right")
+        ttk.Button(row2, text=self._t("mb.desel"), command=lambda: mtree.selection_remove(*mtree.selection())).pack(side="right", padx=(0, 6))
+
+        lbl_status = ttk.Label(win, text=self._t("mb.tip_default"), foreground="#555555")
+        lbl_status.pack(anchor="w", padx=10, pady=(0, 8))
+
+        def refresh_table():
+            q = var_search.get().strip().lower()
+            only_rec = var_only_records.get()
+            follow_u = state["unit_addr"] if var_follow_unit.get() else 0
+            selected_keys = {
+                (
+                    state["visible_entries"][int(iid)]["slot"],
+                    state["visible_entries"][int(iid)]["person_id"],
+                )
+                for iid in mtree.selection()
+                if iid.isdigit() and int(iid) < len(state["visible_entries"])
+            }
+            mtree.delete(*mtree.get_children())
+            visible = []
+            for e in state["all_entries"]:
+                if only_rec and e["node_addr"] is None:
+                    continue
+                if follow_u and e["unit_addr"] != follow_u and e["equipped_addr"] != follow_u:
+                    continue
+                if q:
+                    hay = f"{e['mount_name']} {e['equipped_name']} {e['unit_name']} {e['raw_pid']}".lower()
+                    if q not in hay:
+                        continue
+                visible.append(e)
+            state["visible_entries"] = visible
+            to_select = []
+            for idx, e in enumerate(visible):
+                lv_str = f"Lv.{e['lv']}" if e["lv"] is not None else "-"
+                exp_str = str(e["exp"]) if e["exp"] is not None else "-"
+                iid = str(idx)
+                mtree.insert(
+                    "",
+                    "end",
+                    iid=iid,
+                    values=(e["slot"] + 1, e["mount_name"], e["equipped_name"], e["unit_name"], lv_str, exp_str),
+                )
+                if (e["slot"], e["person_id"]) in selected_keys:
+                    to_select.append(iid)
+            if to_select:
+                mtree.selection_set(to_select)
+
+        def reload_entries():
+            entries, err = self._read_mount_bond_entries()
+            state["all_entries"] = entries
+            refresh_table()
+            if err:
+                lbl_status.config(text=err, foreground="#b00020")
+            else:
+                edit_cnt = sum(1 for e in state["visible_entries"] if e["node_addr"] is not None)
+                lbl_status.config(
+                    text=self._t("mb.loaded_cnt", total=len(entries), vis=len(state["visible_entries"]), edit=edit_cnt),
+                    foreground="#555555",
+                )
+
+        def parse_exp():
+            try:
+                val = int(var_exp.get().strip(), 0)
+            except ValueError:
+                messagebox.showerror(self._t("dlg.error"), self._t("mb.invalid_exp"), parent=win)
+                return None
+            if not (0 <= val <= 9999):
+                messagebox.showerror(self._t("dlg.error"), self._t("mb.invalid_exp"), parent=win)
+                return None
+            return val
+
+        def write_entries(target_entries, exp_val: int):
+            editable = [e for e in target_entries if e["node_addr"] is not None]
+            if not editable:
+                messagebox.showinfo(self._t("dlg.notice"), self._t("mb.no_editable"), parent=win)
+                return
+            changed = sum(1 for e in editable if self._write_mount_bond_exp(e, exp_val))
+            refresh_table()
+            lv = self._calc_ride_bond_lv(exp_val)
+            lbl_status.config(text=self._t("mb.updated_cnt", cnt=changed, exp=exp_val, lv=lv), foreground="#0b5394")
+
+        def apply_to_selected():
+            exp_val = parse_exp()
+            if exp_val is None:
+                return
+            sel = [
+                state["visible_entries"][int(iid)]
+                for iid in mtree.selection()
+                if iid.isdigit() and int(iid) < len(state["visible_entries"])
+            ]
+            if not sel:
+                messagebox.showinfo(self._t("dlg.notice"), self._t("mb.select_one"), parent=win)
+                return
+            write_entries(sel, exp_val)
+
+        def apply_to_all():
+            exp_val = parse_exp()
+            if exp_val is None:
+                return
+            write_entries(state["visible_entries"], exp_val)
+
+        def apply_preset(exp_val: int):
+            var_exp.set(str(exp_val))
+            sel = [
+                state["visible_entries"][int(iid)]
+                for iid in mtree.selection()
+                if iid.isdigit() and int(iid) < len(state["visible_entries"])
+            ]
+            if not sel:
+                messagebox.showinfo(self._t("dlg.notice"), self._t("mb.select_one"), parent=win)
+                return
+            write_entries(sel, exp_val)
+
+        def on_double_click(_event):
+            sel = mtree.selection()
+            if not sel:
+                return
+            idx = int(sel[0])
+            if 0 <= idx < len(state["visible_entries"]):
+                e = state["visible_entries"][idx]
+                if e["exp"] is not None:
+                    var_exp.set(str(e["exp"]))
+                ent_exp.focus_set()
+                ent_exp.select_range(0, tk.END)
+
+        def on_unit_change(new_unit: int, force: bool = False):
+            if not win.winfo_exists():
+                return
+            state["unit_addr"] = new_unit
+            if force:
+                reload_entries()
+            elif var_follow_unit.get():
+                refresh_table()
+
+        def on_close_win():
+            self._mount_bond_on_unit_change = None
+            win.destroy()
+
+        self._mount_bond_on_unit_change = on_unit_change
+        win.protocol("WM_DELETE_WINDOW", on_close_win)
+        mtree.bind("<Double-1>", on_double_click)
+        ent_exp.bind("<Return>", lambda _e: apply_to_selected())
+        var_search.trace_add("write", lambda *_: refresh_table())
+        var_only_records.trace_add("write", lambda *_: refresh_table())
+        var_follow_unit.trace_add("write", lambda *_: refresh_table())
         reload_entries()
 
     def _open_stat_editor_window(self):

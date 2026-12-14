@@ -308,6 +308,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "mon.restore_sel": {"zh": "还原正常能力", "ja": "正常能力に戻す", "en": "Restore Stats"},
     "mon.mastery_sel": {"zh": "选中熟练度拉满", "ja": "選択熟練度最大", "en": "Max Mastery"},
     "mon.support_edit": {"zh": "支援值编辑...", "ja": "支援値編集...", "en": "Support Editor..."},
+    "mon.mount_bond_edit": {"zh": "坐骑好感...", "ja": "騎乗友好度...", "en": "Mount Bond..."},
     "mon.recruit_ally": {"zh": "任意队友加入/离队...", "ja": "任意仲間加入/離脱...", "en": "Recruit / Dismiss..."},
     "mon.stat_edit": {"zh": "数值/等级编辑...", "ja": "能力・Lv編集...", "en": "Edit Stats & Lv..."},
 
@@ -696,6 +697,75 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Failed to read support table memory",
     },
     "sup.not_in_party": {"zh": "未在队", "ja": "未加入", "en": "Not in Party"},
+
+    # Mount Bond Editor Window
+    "mb.title": {
+        "zh": "坐骑好感度编辑 (友好LV / 实时内存修改)",
+        "ja": "騎乗動物 友好度編集 (リアルタイムメモリ編集)",
+        "en": "Mount Bond Editor (Live Memory)",
+    },
+    "mb.search": {"zh": "搜索坐骑 / 角色:", "ja": "騎乗/キャラ検索:", "en": "Search Mount / Unit:"},
+    "mb.only_with_records": {"zh": "仅显示已有好感记录", "ja": "友好度記録ありのみ表示", "en": "With Bond Records Only"},
+    "mb.follow_unit": {"zh": "仅看主界面选中角色", "ja": "メイン選択キャラのみ", "en": "Selected Unit Only"},
+    "mb.refresh": {"zh": "刷新", "ja": "更新", "en": "Refresh"},
+    "mb.col_slot": {"zh": "槽位", "ja": "枠", "en": "Slot"},
+    "mb.col_mount": {"zh": "坐骑名称", "ja": "騎乗動物", "en": "Mount"},
+    "mb.col_equipped": {"zh": "当前配属", "ja": "現在の配属", "en": "Equipped By"},
+    "mb.col_unit": {"zh": "好感对象", "ja": "対象キャラ", "en": "Bond Unit"},
+    "mb.col_lv": {"zh": "友好LV", "ja": "友好LV", "en": "Bond Lv"},
+    "mb.col_exp": {"zh": "好感经验", "ja": "友好EXP", "en": "Bond EXP"},
+    "mb.edit_box": {
+        "zh": "修改坐骑好感度 (友好LV阈值: Lv1=0 / Lv2=20 / Lv3=50 / Lv4=90 / Lv5=140)",
+        "ja": "騎乗友好度編集 (友好LV閾値: Lv1=0 / Lv2=20 / Lv3=50 / Lv4=90 / Lv5=140)",
+        "en": "Edit Mount Bond (Lv Thresholds: Lv1=0 / Lv2=20 / Lv3=50 / Lv4=90 / Lv5=140)",
+    },
+    "mb.exp_lbl": {"zh": "好感经验 (0~9999):", "ja": "友好EXP (0~9999):", "en": "Bond EXP (0~9999):"},
+    "mb.apply_sel": {"zh": "设置选中", "ja": "選択に適用", "en": "Apply Selected"},
+    "mb.apply_all": {"zh": "批量设置可编辑项", "ja": "編集可能項目に一括適用", "en": "Apply All Editable"},
+    "mb.quick_lbl": {"zh": "快捷预设(选中):", "ja": "クイック設定(選択):", "en": "Quick Presets (Selected):"},
+    "mb.sel_all": {"zh": "全选列表", "ja": "すべて選択", "en": "Select All"},
+    "mb.desel": {"zh": "取消选择", "ja": "選択解除", "en": "Deselect"},
+    "mb.tip_default": {
+        "zh": "提示：至少要用目标角色在厩舍喂食坐骑 1 次（或骑乘出战 1 次）生成好感记录后，才能编辑该角色与坐骑的好感度。",
+        "ja": "ヒント：対象キャラで厩舎の餌やり（または出撃騎乗）を最低1回行って友好度記録を生成してから編集してください。",
+        "en": "Tip: Feed the mount at least once with the target unit in the Stable (or ride once in battle) to create a bond record before editing.",
+    },
+    "mb.loaded_cnt": {
+        "zh": "已读取 {total} 条坐骑/好感记录（当前显示 {vis} 条，可编辑 {edit} 条）。",
+        "ja": "{total} 件の騎乗/友好度記録を読み込みました（表示 {vis} 件、編集可 {edit} 件）。",
+        "en": "Loaded {total} mount/bond entries ({vis} visible, {edit} editable).",
+    },
+    "mb.invalid_exp": {
+        "zh": "好感经验必须为 0 ~ 9999 的整数。",
+        "ja": "友好EXPは 0 ~ 9999 の整数で入力してください。",
+        "en": "Bond EXP must be an integer between 0 and 9999.",
+    },
+    "mb.no_editable": {
+        "zh": "没有可编辑的好感记录，请先在厩舍用对应角色喂食坐骑至少 1 次。",
+        "ja": "編集可能な友好度記録がありません。先に対象キャラで厩舎の餌やりを1回行ってください。",
+        "en": "No editable bond records. Feed the mount at least once with the unit in the Stable first.",
+    },
+    "mb.updated_cnt": {
+        "zh": "已更新 {cnt} 条坐骑好感记录为 EXP={exp} (友好LV {lv})。",
+        "ja": "{cnt} 件の騎乗友好度を EXP={exp} (友好LV {lv}) に更新しました。",
+        "en": "Updated {cnt} mount bond record(s) to EXP={exp} (Bond Lv {lv}).",
+    },
+    "mb.select_one": {
+        "zh": "请先选择至少一条已有好感记录的条目（无记录的坐骑需先用角色喂食 1 次）。",
+        "ja": "一覧から友好度記録のある項目を1つ以上選択してください（未記録の場合は先に餌やりを1回行ってください）。",
+        "en": "Select at least one entry with a bond record first (feed once with the unit if no record exists).",
+    },
+    "mb.no_record": {
+        "zh": "(无记录 - 请先用角色喂食1次)",
+        "ja": "(記録なし - 先に餌やり1回必要)",
+        "en": "(No Record - Feed Once First)",
+    },
+    "mb.unequipped": {"zh": "-", "ja": "-", "en": "-"},
+    "mb.err_no_pool": {
+        "zh": "未读取到坐骑池数据（请确认已加载存档）。",
+        "ja": "騎乗プールを読み込めませんでした（セーブデータ読込を確認）。",
+        "en": "Failed to read mount pool (ensure a save is loaded).",
+    },
 
     # Recruit Ally Window
     "rec.title": {
