@@ -36,9 +36,9 @@ def tr(lang: str, key: str, **kwargs) -> str:
 
 
 STAT_NAMES_I18N = {
-    "zh": ("HP成长", "力", "魔", "技", "速", "守", "魔防", "幸", "魅/体"),
-    "ja": ("HP成長", "力", "魔", "技", "速", "守", "魔防", "幸", "体格/魅力"),
-    "en": ("HP Grw", "Str", "Mag", "Dex", "Spd", "Def", "Res", "Lck", "Bld/Cha"),
+    "zh": ("HP成长", "力", "魔", "技", "速", "幸", "耐物", "耐魔", "魅"),
+    "ja": ("HP成長", "力", "魔", "技", "速", "幸", "守備", "魔防", "魅力"),
+    "en": ("HP Grw", "Str", "Mag", "Dex", "Spd", "Lck", "Def", "Res", "Cha"),
 }
 
 RELIANCE_AFFINITY_I18N = {
@@ -309,6 +309,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "mon.mastery_sel": {"zh": "选中熟练度拉满", "ja": "選択熟練度最大", "en": "Max Mastery"},
     "mon.support_edit": {"zh": "支援值编辑...", "ja": "支援値編集...", "en": "Support Editor..."},
     "mon.recruit_ally": {"zh": "任意队友加入/离队...", "ja": "任意仲間加入/離脱...", "en": "Recruit / Dismiss..."},
+    "mon.stat_edit": {"zh": "数值/等级编辑...", "ja": "能力・Lv編集...", "en": "Edit Stats & Lv..."},
 
     "force.player": {"zh": "我方(出战)", "ja": "自軍(出撃)", "en": "Player(Deploy)"},
     "force.reserve": {"zh": "我方(营地)", "ja": "自軍(拠点)", "en": "Player(Camp)"},
@@ -872,4 +873,36 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ja": "ControlBlock シグネチャが見つかりません",
         "en": "ControlBlock signature not found",
     },
+
+    # Unit Stat & Level Editor
+    "stat.title": {"zh": "角色数值与等级编辑", "ja": "ユニット能力・Lv編集", "en": "Unit Stat & Level Editor"},
+    "stat.cur_unit_empty": {"zh": "当前角色: -", "ja": "現在のユニット: -", "en": "Current Unit: -"},
+    "stat.cur_unit_fmt": {
+        "zh": "当前角色: {name}  ({force})",
+        "ja": "現在のユニット: {name}  ({force})",
+        "en": "Current Unit: {name}  ({force})",
+    },
+    "stat.follow_main": {"zh": "跟随主列表选中角色", "ja": "メイン選択に追従", "en": "Follow Main Selection"},
+    "stat.refresh": {"zh": "读取刷新", "ja": "再読込", "en": "Reload"},
+    "stat.basic_box": {"zh": "等级 / 经验 / HP", "ja": "Lv / EXP / HP", "en": "Level / EXP / HP"},
+    "stat.lv": {"zh": "等级 Lv:", "ja": "Lv:", "en": "Level:"},
+    "stat.exp": {"zh": "经验 EXP:", "ja": "EXP:", "en": "EXP:"},
+    "stat.cur_hp": {"zh": "当前 HP:", "ja": "現在 HP:", "en": "Current HP:"},
+    "stat.full_hp": {"zh": "回满 HP", "ja": "HP全回復", "en": "Full HP"},
+    "stat.table_box": {"zh": "9 项能力值编辑（修改“总能力值”或“成长加成”会自动联动）", "ja": "9種能力値編集（合計値と成長加算は自動連動）", "en": "9 Stats Editor (Total and Bonus stay synced)"},
+    "stat.col_stat": {"zh": "能力", "ja": "能力", "en": "Stat"},
+    "stat.col_base": {"zh": "基础", "ja": "基礎", "en": "Base"},
+    "stat.col_bonus": {"zh": "成长加成", "ja": "成長加算", "en": "Bonus"},
+    "stat.col_total": {"zh": "总能力值", "ja": "合計値", "en": "Total"},
+    "stat.col_cap": {"zh": "上限", "ja": "上限", "en": "Cap"},
+    "stat.hp_max_label": {"zh": "HP (最大)", "ja": "HP (最大)", "en": "Max HP"},
+    "stat.btn_recalc": {"zh": "按当前等级重算期望值", "ja": "現在Lvの期待値に計算", "en": "Recalc Expected for Lv"},
+    "stat.btn_max_cap": {"zh": "全部设为上限", "ja": "全て上限に設定", "en": "Set All to Cap"},
+    "stat.btn_zero_bonus": {"zh": "成长加成清零", "ja": "成長加算を0に", "en": "Reset Bonuses to 0"},
+    "stat.btn_apply": {"zh": "应用修改到游戏", "ja": "変更をゲームに適用", "en": "Apply Changes"},
+    "stat.status_ready": {"zh": "已读取当前角色数据", "ja": "ユニットデータを読込済み", "en": "Loaded unit data"},
+    "stat.status_applied": {"zh": "已写入内存！（Lv={lv}, EXP={exp}, HP={hp}/{max_hp}）", "ja": "メモリへ書込完了！（Lv={lv}, EXP={exp}, HP={hp}/{max_hp}）", "en": "Applied! (Lv={lv}, EXP={exp}, HP={hp}/{max_hp})"},
+    "stat.status_read_fail": {"zh": "读取角色数据失败（请确认游戏已加载存档且角色有效）", "ja": "読込失敗（セーブ読込済みか確認してください）", "en": "Failed to read unit data (check save/unit state)"},
+    "stat.err_invalid": {"zh": "请输入有效的整数数值", "ja": "有効な整数を入力してください", "en": "Please enter valid integer values."},
+    "stat.err_write": {"zh": "写入内存失败，请检查进程连接状态", "ja": "メモリ書込に失敗しました。接続状態を確認してください", "en": "Failed to write to process memory."},
 }

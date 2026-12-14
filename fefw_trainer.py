@@ -170,7 +170,7 @@ MASTERY_CAP = 2560
 WEAPON_RANK_MAX = 12
 CLASS_MASTERY_EXP_MASK = 0x03FF
 CLASS_MASTERY_FLAG_MASK = 0xFC00
-STAT_NAMES = ("HP成长", "力", "魔", "技", "速", "守", "魔防", "幸", "魅/体")
+STAT_NAMES = ("HP成长", "力", "魔", "技", "速", "幸", "耐物", "耐魔", "魅")
 
 
 class PROCESSENTRY32W(ctypes.Structure):
@@ -800,11 +800,13 @@ class FEFWTrainerApp:
         self.part3_events_cache = None
         self.part3_win = None
         self.support_win = None
+        self.stat_win = None
         self.recruit_win = None
         self.recruit_persons_cache = None
         self.recruit_jobs_cache = None
         self.recruit_backups = self._load_recruit_backups()
         self._support_on_unit_change = None
+        self._stat_on_unit_change = None
 
         self.var_god_player = tk.BooleanVar(value=True)
         self.var_god_ally = tk.BooleanVar(value=False)
@@ -1284,14 +1286,18 @@ class FEFWTrainerApp:
         self.tree.bind("<<TreeviewSelect>>", self._on_select_unit)
 
         detail = ttk.Frame(list_frame)
-        detail.pack(fill="x", padx=8, pady=(0, 6))
+        detail.pack(fill="x", padx=8, pady=(0, 4))
         self.lbl_detail = ttk.Label(detail, text=self._t("mon.detail_empty"))
         self.lbl_detail.pack(side="left", fill="x", expand=True)
-        self._bind_text(ttk.Button(detail, command=self._boost_selected_stats), "mon.boost_sel").pack(side="right", padx=(6, 0))
-        self._bind_text(ttk.Button(detail, command=self._restore_selected_normal_stats), "mon.restore_sel").pack(side="right", padx=(6, 0))
-        self._bind_text(ttk.Button(detail, command=self._max_selected_mastery), "mon.mastery_sel").pack(side="right", padx=(6, 0))
-        self._bind_text(ttk.Button(detail, command=self._open_support_editor_window), "mon.support_edit").pack(side="right", padx=(6, 0))
-        self._bind_text(ttk.Button(detail, command=self._open_recruit_ally_window), "mon.recruit_ally").pack(side="right")
+
+        detail_btns = ttk.Frame(list_frame)
+        detail_btns.pack(fill="x", padx=8, pady=(0, 6))
+        self._bind_text(ttk.Button(detail_btns, command=self._open_stat_editor_window), "mon.stat_edit").pack(side="left")
+        self._bind_text(ttk.Button(detail_btns, command=self._boost_selected_stats), "mon.boost_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail_btns, command=self._restore_selected_normal_stats), "mon.restore_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail_btns, command=self._max_selected_mastery), "mon.mastery_sel").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail_btns, command=self._open_support_editor_window), "mon.support_edit").pack(side="right", padx=(6, 0))
+        self._bind_text(ttk.Button(detail_btns, command=self._open_recruit_ally_window), "mon.recruit_ally").pack(side="right")
 
         self.custom_encounter_panel = CustomEncounterPanel(
             self.tab_encounter,
@@ -2516,18 +2522,28 @@ class FEFWTrainerApp:
         new_vals = [min(99, max(0, v + delta)) for v in vals]
         return self.mem.write_bytes(unit + OFF_UNIT_STATS, struct.pack("<9h", *new_vals))
 
-    def _restore_unit_normal_stats(self, unit: int) -> bool:
+    def _read_unit_stat_model(self, unit: int):
         person_ptr = self.mem.read_u64(unit + OFF_UNIT_PERSON)
         if not person_ptr:
-            return False
+            return None
         job_ptr = self.mem.read_u64(unit + OFF_UNIT_JOB_ALT) or self.mem.read_u64(unit + OFF_UNIT_JOB) or 0
         cur_lv = self.mem.read_u8(unit + OFF_UNIT_LEVEL)
-        if cur_lv is None:
-            return False
+        stats_raw = self.mem.read_bytes(unit + OFF_UNIT_STATS, 18)
+        if cur_lv is None or not stats_raw:
+            return None
+        bonuses = list(struct.unpack("<9h", stats_raw))
+        total_exp = self.mem.read_u32(unit + OFF_UNIT_EXP) or 0
+        cur_exp = max(0, min(99, total_exp - max(0, cur_lv - 1) * 100))
+        cur_hp = self.mem.read_u16(unit + OFF_UNIT_HP)
+        if cur_hp is None:
+            cur_hp = 1
+
+        force_ptr = self.mem.read_u64(unit + OFF_UNIT_FORCE)
+        kind = self.mem.read_u8(force_ptr + OFF_FORCE_KIND) if force_ptr else None
+
         base_lv = self.mem.read_u8(person_ptr + OFF_PERSON_BASE_LV)
         if not base_lv:
             base_lv = 1
-        ups = max(0, cur_lv - base_lv)
         stage = self.mem.read_u8(unit + OFF_UNIT_STAGE) or 0
 
         p_base_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_BASE_STATS, 18)
@@ -2535,7 +2551,7 @@ class FEFWTrainerApp:
         p_gr_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_GROWTH, 18)
         p_cap_raw = self.mem.read_bytes(person_ptr + OFF_PERSON_CAPS, 18)
         if not (p_base_raw and p_gr_raw and p_cap_raw):
-            return False
+            return None
 
         p_base_vals = struct.unpack("<9h", p_base_raw)
         p_stage_vals = struct.unpack("<9h", p_stage_raw) if p_stage_raw else (0,) * 9
@@ -2558,30 +2574,57 @@ class FEFWTrainerApp:
             else:
                 job_ptr = 0
 
-        new_bonuses = [0] * 9
-        new_max_hp = 1
+        base_vals = []
+        caps = []
+        growths = []
         for i in range(9):
             p_base = p_base_vals[i]
             if p_base == 0 and job_ptr:
                 p_base = j_alt_vals[i]
             j_base = j_base_vals[i] if job_ptr else 0
-            base_val = p_base + j_base + p_stage_vals[i]
+            base_vals.append(p_base + j_base + p_stage_vals[i])
 
             p_cap = p_cap_vals[i]
             j_cap = j_cap_vals[i] if job_ptr else p_cap
-            cap = min(p_cap, j_cap) + j_base
+            caps.append(min(p_cap, j_cap) + j_base)
 
             p_gr = p_gr_vals[i]
             if p_gr == 0 and job_ptr:
                 p_gr = j_alt_gr_vals[i]
             j_gr = j_gr_vals[i] if job_ptr else 0
-            growth = p_gr + j_gr
+            growths.append(p_gr + j_gr)
 
-            gain = max(0, (ups * growth + 50) // 100) if ups > 0 else 0
-            max_gain = max(0, cap - base_val)
+        return {
+            "unit": unit,
+            "person_ptr": person_ptr,
+            "job_ptr": job_ptr,
+            "kind": kind,
+            "lv": cur_lv,
+            "exp": cur_exp,
+            "total_exp": total_exp,
+            "cur_hp": cur_hp,
+            "base_lv": base_lv,
+            "bonuses": bonuses,
+            "base_vals": base_vals,
+            "caps": caps,
+            "growths": growths,
+        }
+
+    def _compute_expected_bonuses(self, model: dict, target_lv: int):
+        ups = max(0, target_lv - model["base_lv"])
+        new_bonuses = [0] * 9
+        for i in range(9):
+            gain = max(0, (ups * model["growths"][i] + 50) // 100) if ups > 0 else 0
+            max_gain = max(0, model["caps"][i] - model["base_vals"][i])
             new_bonuses[i] = min(gain, max_gain)
-            if i == 0:
-                new_max_hp = max(1, min(cap, base_val + new_bonuses[0]))
+        new_max_hp = max(1, min(model["caps"][0], model["base_vals"][0] + new_bonuses[0]))
+        return new_bonuses, new_max_hp
+
+    def _restore_unit_normal_stats(self, unit: int) -> bool:
+        model = self._read_unit_stat_model(unit)
+        if not model:
+            return False
+        new_bonuses, new_max_hp = self._compute_expected_bonuses(model, model["lv"])
 
         if not self.mem.write_bytes(unit + OFF_UNIT_STATS, struct.pack("<9h", *new_bonuses)):
             return False
@@ -2591,6 +2634,7 @@ class FEFWTrainerApp:
         if cur_hp is not None and cur_hp > new_max_hp:
             self.mem.write_u16(unit + OFF_UNIT_HP, new_max_hp)
             self.mem.write_u16(unit + OFF_UNIT_HP_PEAK_PAD, 0)
+        self.peak_hp.pop((unit, model["person_ptr"]), None)
         self.peak_hp.pop(unit, None)
         return True
 
@@ -2707,6 +2751,8 @@ class FEFWTrainerApp:
         self.lbl_detail.config(text=text)
         if self._support_on_unit_change is not None:
             self._support_on_unit_change(unit)
+        if self._stat_on_unit_change is not None:
+            self._stat_on_unit_change(unit)
 
     def _boost_selected_stats(self):
         unit = self._selected_unit_addr()
@@ -2746,6 +2792,10 @@ class FEFWTrainerApp:
             unit = self._selected_unit_addr()
             if unit:
                 self._support_on_unit_change(unit, force=True)
+        if self._stat_on_unit_change is not None and self.stat_win and self.stat_win.winfo_exists():
+            unit = self._selected_unit_addr()
+            if unit:
+                self._stat_on_unit_change(unit, force=True)
 
     def _localize_person_name(self, raw_pid: str) -> str:
         if not raw_pid or raw_pid == "?":
@@ -3382,6 +3432,306 @@ class FEFWTrainerApp:
         var_search.trace_add("write", lambda *_: refresh_table())
         var_only_party.trace_add("write", lambda *_: refresh_table())
         reload_entries()
+
+    def _open_stat_editor_window(self):
+        unit = self._selected_unit_addr()
+        if self.stat_win and self.stat_win.winfo_exists():
+            self.stat_win.lift()
+            if unit and self._stat_on_unit_change is not None:
+                self._stat_on_unit_change(unit, force=True)
+            return
+        if not unit:
+            messagebox.showinfo(self._t("dlg.notice"), self._t("sup.select_unit_first"))
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(self._t("stat.title"))
+        win.geometry("560x560")
+        win.minsize(520, 500)
+        win.resizable(True, True)
+        self.stat_win = win
+
+        state = {
+            "unit_addr": unit,
+            "model": None,
+            "syncing": False,
+        }
+
+        var_follow = tk.BooleanVar(value=True)
+        var_lv = tk.StringVar(value="1")
+        var_exp = tk.StringVar(value="0")
+        var_cur_hp = tk.StringVar(value="1")
+        var_status = tk.StringVar(value="")
+
+        top_bar = ttk.Frame(win)
+        top_bar.pack(fill="x", padx=12, pady=(10, 4))
+        lbl_unit = ttk.Label(top_bar, text=self._t("stat.cur_unit_empty"), font=("Microsoft YaHei UI", 10, "bold"))
+        lbl_unit.pack(side="left")
+        ttk.Button(top_bar, text=self._t("stat.refresh"), command=lambda: reload_unit()).pack(side="right")
+        ttk.Checkbutton(top_bar, text=self._t("stat.follow_main"), variable=var_follow).pack(side="right", padx=(0, 8))
+
+        basic_box = ttk.LabelFrame(win, text=self._t("stat.basic_box"))
+        basic_box.pack(fill="x", padx=12, pady=(4, 6))
+        basic_row = ttk.Frame(basic_box)
+        basic_row.pack(fill="x", padx=10, pady=8)
+
+        ttk.Label(basic_row, text=self._t("stat.lv")).pack(side="left")
+        sp_lv = ttk.Spinbox(basic_row, from_=1, to=99, textvariable=var_lv, width=5, justify="center")
+        sp_lv.pack(side="left", padx=(4, 14))
+
+        ttk.Label(basic_row, text=self._t("stat.exp")).pack(side="left")
+        sp_exp = ttk.Spinbox(basic_row, from_=0, to=99, textvariable=var_exp, width=5, justify="center")
+        sp_exp.pack(side="left", padx=(4, 14))
+
+        ttk.Label(basic_row, text=self._t("stat.cur_hp")).pack(side="left")
+        sp_hp = ttk.Spinbox(basic_row, from_=1, to=999, textvariable=var_cur_hp, width=6, justify="center")
+        sp_hp.pack(side="left", padx=(4, 8))
+
+        def set_full_hp():
+            try:
+                max_hp = max(1, int(stat_rows[0]["var_total"].get().strip()))
+                var_cur_hp.set(str(max_hp))
+            except ValueError:
+                pass
+
+        ttk.Button(basic_row, text=self._t("stat.full_hp"), command=set_full_hp).pack(side="left")
+
+        table_box = ttk.LabelFrame(win, text=self._t("stat.table_box"))
+        table_box.pack(fill="both", expand=True, padx=12, pady=(0, 6))
+
+        grid = ttk.Frame(table_box)
+        grid.pack(fill="both", expand=True, padx=10, pady=8)
+        for col_idx, weight in ((0, 2), (1, 1), (2, 2), (3, 2), (4, 1)):
+            grid.columnconfigure(col_idx, weight=weight)
+
+        headers = (
+            self._t("stat.col_stat"),
+            self._t("stat.col_base"),
+            self._t("stat.col_bonus"),
+            self._t("stat.col_total"),
+            self._t("stat.col_cap"),
+        )
+        for col_idx, htext in enumerate(headers):
+            ttk.Label(grid, text=htext, font=("Microsoft YaHei UI", 9, "bold")).grid(
+                row=0, column=col_idx, padx=4, pady=(0, 6), sticky="w" if col_idx == 0 else ""
+            )
+
+        stat_names = STAT_NAMES_I18N.get(self._ui_lang(), STAT_NAMES_I18N["en"])
+        stat_rows = []
+
+        def on_bonus_changed(idx: int):
+            if state["syncing"] or not state["model"]:
+                return
+            raw = stat_rows[idx]["var_bonus"].get().strip()
+            if not raw or raw == "-":
+                return
+            try:
+                bonus = int(raw)
+            except ValueError:
+                return
+            base_val = state["model"]["base_vals"][idx]
+            state["syncing"] = True
+            try:
+                stat_rows[idx]["var_total"].set(str(base_val + bonus))
+            finally:
+                state["syncing"] = False
+
+        def on_total_changed(idx: int):
+            if state["syncing"] or not state["model"]:
+                return
+            raw = stat_rows[idx]["var_total"].get().strip()
+            if not raw or raw == "-":
+                return
+            try:
+                total = int(raw)
+            except ValueError:
+                return
+            base_val = state["model"]["base_vals"][idx]
+            state["syncing"] = True
+            try:
+                stat_rows[idx]["var_bonus"].set(str(total - base_val))
+            finally:
+                state["syncing"] = False
+
+        for i in range(9):
+            label_text = self._t("stat.hp_max_label") if i == 0 else stat_names[i]
+            lbl_name = ttk.Label(grid, text=label_text)
+            lbl_name.grid(row=i + 1, column=0, padx=4, pady=3, sticky="w")
+
+            lbl_base = ttk.Label(grid, text="-", width=6, anchor="center")
+            lbl_base.grid(row=i + 1, column=1, padx=4, pady=3)
+
+            var_bonus = tk.StringVar(value="0")
+            sp_bonus = ttk.Spinbox(grid, from_=-99, to=999, textvariable=var_bonus, width=7, justify="center")
+            sp_bonus.grid(row=i + 1, column=2, padx=4, pady=3)
+
+            var_total = tk.StringVar(value="0")
+            sp_total = ttk.Spinbox(grid, from_=1, to=999, textvariable=var_total, width=7, justify="center")
+            sp_total.grid(row=i + 1, column=3, padx=4, pady=3)
+
+            lbl_cap = ttk.Label(grid, text="-", width=6, anchor="center")
+            lbl_cap.grid(row=i + 1, column=4, padx=4, pady=3)
+
+            var_bonus.trace_add("write", lambda *_args, idx=i: on_bonus_changed(idx))
+            var_total.trace_add("write", lambda *_args, idx=i: on_total_changed(idx))
+
+            stat_rows.append({
+                "lbl_name": lbl_name,
+                "lbl_base": lbl_base,
+                "var_bonus": var_bonus,
+                "var_total": var_total,
+                "lbl_cap": lbl_cap,
+            })
+
+        preset_row = ttk.Frame(table_box)
+        preset_row.pack(fill="x", padx=10, pady=(0, 8))
+
+        def fill_bonuses(new_bonuses):
+            if not state["model"]:
+                return
+            state["syncing"] = True
+            try:
+                for i in range(9):
+                    b = int(new_bonuses[i])
+                    base_val = state["model"]["base_vals"][i]
+                    stat_rows[i]["var_bonus"].set(str(b))
+                    stat_rows[i]["var_total"].set(str(base_val + b))
+            finally:
+                state["syncing"] = False
+
+        def recalc_expected():
+            if not state["model"]:
+                return
+            try:
+                lv = max(1, min(99, int(var_lv.get().strip())))
+            except ValueError:
+                messagebox.showerror(self._t("dlg.error"), self._t("stat.err_invalid"), parent=win)
+                return
+            var_lv.set(str(lv))
+            new_bonuses, _new_max_hp = self._compute_expected_bonuses(state["model"], lv)
+            fill_bonuses(new_bonuses)
+
+        def max_to_cap():
+            if not state["model"]:
+                return
+            bonuses = [
+                max(0, state["model"]["caps"][i] - state["model"]["base_vals"][i])
+                for i in range(9)
+            ]
+            fill_bonuses(bonuses)
+
+        def zero_bonuses():
+            fill_bonuses([0] * 9)
+
+        ttk.Button(preset_row, text=self._t("stat.btn_recalc"), command=recalc_expected).pack(side="left", padx=(0, 6))
+        ttk.Button(preset_row, text=self._t("stat.btn_max_cap"), command=max_to_cap).pack(side="left", padx=(0, 6))
+        ttk.Button(preset_row, text=self._t("stat.btn_zero_bonus"), command=zero_bonuses).pack(side="left")
+
+        bottom_bar = ttk.Frame(win)
+        bottom_bar.pack(fill="x", padx=12, pady=(2, 10))
+        lbl_status = ttk.Label(bottom_bar, textvariable=var_status, foreground="#2e7d32")
+        lbl_status.pack(side="left", fill="x", expand=True)
+
+        def reload_unit():
+            u = state["unit_addr"]
+            model = self._read_unit_stat_model(u)
+            if not model:
+                state["model"] = None
+                lbl_unit.config(text=self._t("stat.cur_unit_empty"))
+                lbl_status.config(foreground="#c62828")
+                var_status.set(self._t("stat.status_read_fail"))
+                return
+            state["model"] = model
+            pname = self._get_person_name(model["person_ptr"])
+            force_label = {
+                FORCE_PLAYER: self._t("force.player"),
+                FORCE_RESERVE: self._t("force.reserve"),
+                FORCE_ENEMY: self._t("force.enemy"),
+                FORCE_ALLY: self._t("force.ally"),
+                FORCE_OTHER: self._t("force.other"),
+            }.get(model["kind"], "-")
+            lbl_unit.config(text=self._t("stat.cur_unit_fmt", name=pname, force=force_label))
+
+            cur_stat_names = STAT_NAMES_I18N.get(self._ui_lang(), STAT_NAMES_I18N["en"])
+            state["syncing"] = True
+            try:
+                var_lv.set(str(model["lv"]))
+                var_exp.set(str(model["exp"]))
+                var_cur_hp.set(str(model["cur_hp"]))
+                for i in range(9):
+                    stat_rows[i]["lbl_name"].config(text=self._t("stat.hp_max_label") if i == 0 else cur_stat_names[i])
+                    stat_rows[i]["lbl_base"].config(text=str(model["base_vals"][i]))
+                    stat_rows[i]["lbl_cap"].config(text=str(model["caps"][i]))
+                    stat_rows[i]["var_bonus"].set(str(model["bonuses"][i]))
+                    stat_rows[i]["var_total"].set(str(model["base_vals"][i] + model["bonuses"][i]))
+            finally:
+                state["syncing"] = False
+            lbl_status.config(foreground="#2e7d32")
+            var_status.set(self._t("stat.status_ready"))
+
+        def apply_changes():
+            if not state["model"]:
+                return
+            try:
+                new_lv = max(1, min(99, int(var_lv.get().strip())))
+                new_exp = max(0, min(99, int(var_exp.get().strip())))
+                if new_lv >= 99:
+                    new_exp = 0
+                new_bonuses = []
+                for i in range(9):
+                    b = int(stat_rows[i]["var_bonus"].get().strip())
+                    new_bonuses.append(max(-32768, min(32767, b)))
+                new_max_hp = max(1, state["model"]["base_vals"][0] + new_bonuses[0])
+                new_hp = max(1, min(new_max_hp, int(var_cur_hp.get().strip())))
+            except ValueError:
+                messagebox.showerror(self._t("dlg.error"), self._t("stat.err_invalid"), parent=win)
+                return
+
+            u = state["unit_addr"]
+            total_exp = (new_lv - 1) * 100 + new_exp
+            ok_lv = self.mem.write_u8(u + OFF_UNIT_LEVEL, new_lv)
+            ok_exp = self.mem.write_u32(u + OFF_UNIT_EXP, total_exp)
+            ok_stats = self.mem.write_bytes(u + OFF_UNIT_STATS, struct.pack("<9h", *new_bonuses))
+            ok_hp = self.mem.write_u16(u + OFF_UNIT_HP, new_hp)
+            if not (ok_lv and ok_exp and ok_stats and ok_hp):
+                lbl_status.config(foreground="#c62828")
+                var_status.set(self._t("stat.err_write"))
+                messagebox.showerror(self._t("dlg.error"), self._t("stat.err_write"), parent=win)
+                return
+
+            self.mem.write_u16(u + OFF_UNIT_HP_PEAK_PAD, 0)
+            key = (u, state["model"]["person_ptr"])
+            self.peak_hp.pop(key, None)
+            self.peak_hp.pop(u, None)
+            self.exp_lock_state.pop(key, None)
+
+            var_lv.set(str(new_lv))
+            var_exp.set(str(new_exp))
+            var_cur_hp.set(str(new_hp))
+            self.last_ui_refresh = 0.0
+            self._on_select_unit()
+            lbl_status.config(foreground="#2e7d32")
+            var_status.set(self._t("stat.status_applied", lv=new_lv, exp=new_exp, hp=new_hp, max_hp=new_max_hp))
+
+        ttk.Button(bottom_bar, text=self._t("stat.btn_apply"), command=apply_changes).pack(side="right")
+
+        def on_unit_change(new_unit: int, force: bool = False):
+            if not win.winfo_exists():
+                return
+            if not force and (not var_follow.get() or new_unit == state["unit_addr"]):
+                return
+            state["unit_addr"] = new_unit
+            reload_unit()
+
+        def on_close_win():
+            self._stat_on_unit_change = None
+            win.destroy()
+
+        self._stat_on_unit_change = on_unit_change
+        win.protocol("WM_DELETE_WINDOW", on_close_win)
+        for sp in (sp_lv, sp_exp, sp_hp):
+            sp.bind("<Return>", lambda _e: apply_changes())
+        reload_unit()
 
     def _recruit_backup_path(self) -> str:
         base_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
