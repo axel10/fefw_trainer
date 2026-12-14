@@ -96,6 +96,8 @@ OFF_GOLD_VAL = 0x48           # uint32_t in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 GOLD_MAX = 9999999
 OFF_HONOR_VAL = 0x4C          # uint32_t HonorExp in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 HONOR_MAX = 999999
+OFF_FRAGMENT_VAL = 0x50       # uint32_t Causal Fragment / Karma Shards in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
+FRAGMENT_MAX = 99999
 
 OFF_RELIANCE_IMPL_PTR = 0x80      # GameReliance::Impl* in *(MAIN_BASE + OFF_GMAP_PARAM_MGR)
 OFF_RELIANCE_DATA_BEGIN = 0x08    # GameReliance::Impl::Data*
@@ -831,6 +833,8 @@ class FEFWTrainerApp:
         self.var_lock_gold = tk.BooleanVar(value=False)
         self.var_honor_input = tk.StringVar(value=str(HONOR_MAX))
         self.var_lock_honor = tk.BooleanVar(value=False)
+        self.var_fragment_input = tk.StringVar(value=str(FRAGMENT_MAX))
+        self.var_lock_fragment = tk.BooleanVar(value=False)
         self.var_recall_gender = tk.IntVar(value=0)
         self.var_exp_mult = tk.StringVar(value="1")
         self.var_class_mult = tk.StringVar(value="1")
@@ -1093,6 +1097,23 @@ class FEFWTrainerApp:
         ttk.Button(hframe, text="+1000", command=lambda: self._add_honor(1000)).pack(side="left", padx=(0, 6))
         self._bind_text(ttk.Button(hframe, command=lambda: self._set_honor(HONOR_MAX)), "honor.max").pack(side="left", padx=(0, 10))
         self._bind_text(ttk.Checkbutton(hframe, variable=self.var_lock_honor), "honor.lock").pack(side="left")
+
+        fragment_frame = self._bind_text(ttk.LabelFrame(tab_main), "fragment.frame")
+        fragment_frame.pack(fill="x", **pad)
+
+        fframe = ttk.Frame(fragment_frame)
+        fframe.pack(fill="x", padx=10, pady=6)
+        self.lbl_fragment_cur = ttk.Label(fframe, text=self._t("fragment.cur_empty"), width=22)
+        self.lbl_fragment_cur.pack(side="left", padx=(0, 8))
+        ent_fragment = ttk.Entry(fframe, textvariable=self.var_fragment_input, width=11, justify="right")
+        ent_fragment.pack(side="left")
+        ent_fragment.bind("<Return>", lambda _e: self._apply_custom_fragment())
+        ttk.Label(fframe, text=" ").pack(side="left", padx=(2, 8))
+        self._bind_text(ttk.Button(fframe, command=self._fill_fragment_from_current), "fragment.read").pack(side="left", padx=(0, 4))
+        self._bind_text(ttk.Button(fframe, command=self._apply_custom_fragment), "fragment.set").pack(side="left", padx=(0, 6))
+        ttk.Button(fframe, text="+1000", command=lambda: self._add_fragment(1000)).pack(side="left", padx=(0, 6))
+        self._bind_text(ttk.Button(fframe, command=lambda: self._set_fragment(FRAGMENT_MAX)), "fragment.max").pack(side="left", padx=(0, 10))
+        self._bind_text(ttk.Checkbutton(fframe, variable=self.var_lock_fragment), "fragment.lock").pack(side="left")
 
         date_frame = self._bind_text(ttk.LabelFrame(tab_gmap), "date.frame")
         date_frame.pack(fill="x", **pad)
@@ -2145,6 +2166,55 @@ class FEFWTrainerApp:
         cur = self._get_honor()
         if cur is not None and cur != HONOR_MAX:
             self._set_honor(HONOR_MAX, silent=True)
+
+    def _get_fragment(self):
+        return self._read_gmap_param_u32(OFF_FRAGMENT_VAL, FRAGMENT_MAX)
+
+    def _set_fragment(self, value: int, silent: bool = False) -> bool:
+        clamped = self._write_gmap_param_u32(OFF_FRAGMENT_VAL, value, FRAGMENT_MAX, "msg.write_fragment_fail", silent=silent)
+        if clamped is None:
+            return False
+        self._refresh_fragment_label()
+        if not silent:
+            self.var_fragment_input.set(str(clamped))
+        return True
+
+    def _refresh_fragment_label(self):
+        val = self._get_fragment()
+        if val is None:
+            self.lbl_fragment_cur.config(text=self._t("fragment.cur_empty"))
+        else:
+            self.lbl_fragment_cur.config(text=self._t("fragment.cur_val", val=val))
+
+    def _fill_fragment_from_current(self):
+        val = self._get_fragment()
+        if val is None:
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_fragment_fail"))
+            return
+        self.var_fragment_input.set(str(val))
+
+    def _apply_custom_fragment(self):
+        raw = self.var_fragment_input.get().strip().replace(",", "")
+        try:
+            val = int(raw)
+        except ValueError:
+            messagebox.showerror(self._t("dlg.error"), self._t("msg.invalid_fragment", raw=raw))
+            return
+        self._set_fragment(val)
+
+    def _add_fragment(self, delta: int):
+        cur = self._get_fragment()
+        if cur is None:
+            messagebox.showwarning(self._t("dlg.notice"), self._t("msg.read_fragment_fail"))
+            return
+        self._set_fragment(cur + delta)
+
+    def _lock_fragment(self):
+        if not self.var_lock_fragment.get():
+            return
+        cur = self._get_fragment()
+        if cur is not None and cur != FRAGMENT_MAX:
+            self._set_fragment(FRAGMENT_MAX, silent=True)
 
     def _resolve_gmap_no_encount_ctrl(self):
         if not self.mem.pid:
@@ -3728,6 +3798,7 @@ class FEFWTrainerApp:
             self.lbl_counts.config(text=self._t("counts.fmt", p="-", r="-", e="-", a="-"))
             self.lbl_gold_cur.config(text=self._t("gold.cur_empty"))
             self.lbl_honor_cur.config(text=self._t("honor.cur_empty"))
+            self.lbl_fragment_cur.config(text=self._t("fragment.cur_empty"))
             self.lbl_gmap_date.config(text=self._t("date.cur_empty"))
             self.lbl_recall_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
             self.lbl_mult_ctrl.config(text=self._t("hook.disconnected"), foreground="#666666")
@@ -3768,6 +3839,8 @@ class FEFWTrainerApp:
         self._refresh_gold_label()
         self._lock_honor()
         self._refresh_honor_label()
+        self._lock_fragment()
+        self._refresh_fragment_label()
         self._refresh_gmap_date_label()
 
         self.lbl_status.config(text=self._t("status.monitoring", pid=self.mem.pid), foreground="#137333")

@@ -274,6 +274,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "honor.max": {"zh": "最大 (999999)", "ja": "最大 (999999)", "en": "Max (999999)"},
     "honor.lock": {"zh": "锁定名声为 999999", "ja": "名声値を 999999 に固定", "en": "Lock Honor at 999999"},
 
+    # Karma Shards (Fragment) editor
+    "fragment.frame": {
+        "zh": "因果碎片编辑（因果碎片）",
+        "ja": "因果の欠片編集（因果の欠片）",
+        "en": "Karma Shards Editor",
+    },
+    "fragment.cur_empty": {"zh": "当前碎片: -", "ja": "現在欠片: -", "en": "Current Shards: -"},
+    "fragment.cur_val": {"zh": "当前碎片: {val:,}", "ja": "現在欠片: {val:,}", "en": "Current Shards: {val:,}"},
+    "fragment.read": {"zh": "读取", "ja": "読込", "en": "Read"},
+    "fragment.set": {"zh": "设置", "ja": "設定", "en": "Set"},
+    "fragment.max": {"zh": "最大 (99999)", "ja": "最大 (99999)", "en": "Max (99999)"},
+    "fragment.lock": {"zh": "锁定因果碎片为 99999", "ja": "因果の欠片を 99999 に固定", "en": "Lock Shards at 99999"},
+
     # Unit monitor
     "mon.frame": {
         "zh": "单位监控（选中任意单位可查看/强化属性）",
@@ -514,6 +527,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Not attached to save data or failed to read honor.",
     },
     "msg.invalid_honor": {"zh": "无效的名声数值: {raw}", "ja": "無効な名声値です: {raw}", "en": "Invalid honor value: {raw}"},
+    "msg.write_fragment_fail": {"zh": "写入因果碎片失败。", "ja": "因果の欠片の書き込みに失敗しました。", "en": "Failed to write karma shards."},
+    "msg.read_fragment_fail": {
+        "zh": "当前未连接到存档或读取因果碎片失败。",
+        "ja": "セーブデータ未接続、または因果の欠片の読込に失敗しました。",
+        "en": "Not attached to save data or failed to read karma shards.",
+    },
+    "msg.invalid_fragment": {"zh": "无效的因果碎片数值: {raw}", "ja": "無効な因果の欠片数です: {raw}", "en": "Invalid karma shards value: {raw}"},
     "msg.refreshed_actions": {
         "zh": "已刷新 {n} 名我方出战角色的行动状态。",
         "ja": "自軍出撃ユニット {n} 人の行動状態を回復しました。",
